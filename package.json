@@ -1,0 +1,74 @@
+{
+  "name": "wow-dataforge",
+  "version": "1.0.0",
+  "description": "WoW DataForge - Cross-Platform World of Warcraft Local Data Extractor & Wowhead Schema Exporter",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:vite": "vite",
+    "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && electron .\"",
+    "build:web": "tsc && vite build",
+    "build": "npm run build:web",
+    "start": "electron .",
+    "pack:mac": "npm run build:web && electron-builder --mac",
+    "pack:win": "npm run build:web && electron-builder --win",
+    "test:backend": "python3 -m unittest discover -s backend/tests -v"
+  },
+  "build": {
+    "appId": "com.wowdataforge.desktop",
+    "productName": "WoW DataForge",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "backend/**/*.py",
+      "!backend/**/__pycache__/**",
+      "!backend/tests/**"
+    ],
+    "extraResources": [
+      {
+        "from": "backend",
+        "to": "backend",
+        "filter": [
+          "**/*.py",
+          "!**/__pycache__/**",
+          "!tests/**"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "dependencies": {
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "wait-on": "^8.0.1"
+  }
+}
