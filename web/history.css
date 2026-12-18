@@ -1,0 +1,104 @@
+.top{gap:clamp(22px,3.6vw,70px)}
+nav{gap:clamp(14px,2vw,40px)}
+.tools{gap:9px}
+.tools select{max-width:300px}
+.chart-tabs .open-trend{color:var(--gold);gap:1px;padding-right:0}
+.open-trend svg{width:13px;height:13px}
+#detail .sectiontitle{flex-wrap:wrap;gap:5px}
+.location{display:block;overflow-wrap:anywhere;font:12px/1.65 Consolas,monospace;color:#d6dfee;background:var(--input);padding:8px 10px;border-radius:6px;margin-top:5px;user-select:all}
+#monitor{margin-top:20px;padding:14px;border-radius:8px;background:var(--input);color:var(--muted);font-size:12px}
+#monitor .line{font-size:13px}
+#popup summary{cursor:pointer;font-size:13px;color:var(--gold)}
+#popup:has(#monitor) small,#trend small{font-size:12px;color:var(--muted);font-weight:400}
+#popup #importProgress{color:#c5d1e0;overflow-wrap:anywhere}
+#popup .logentry{padding:12px 0;border-bottom:1px solid var(--edge);font-size:13px;overflow-wrap:anywhere}
+.logentry b{font-weight:500}
+.logentry small{display:block;line-height:1.65;margin-top:3px}
+#trend{display:grid;grid-template-columns:clamp(260px,23%,340px) minmax(0,1fr);gap:18px;align-items:start}
+#trend .picker{padding:19px 0 15px}
+.picker>.split,.picker>.search,#listSize{margin:0 16px}
+.picker>.search{margin-top:16px;height:38px;max-width:none}
+#onlyFav{font-size:12px}
+#onlyFav.chosen{color:var(--gold)}
+#onlyFav svg{width:15px;height:15px}
+#trendMode{margin:12px 16px 0;gap:5px}
+#trendMode button{flex:1}
+#trendList button>span:last-child{margin-left:auto}
+#trendList .empty{line-height:1.9;font-size:13px;padding:27px 10px}
+#trend .reference{margin-bottom:18px;color:#cbd6e6;font-size:13px}
+#trend .reference small{display:inline-block;margin-left:12px}
+#trendList{max-height:592px;overflow:auto;margin:12px 0;scrollbar-width:thin}
+#trendList button{display:flex;width:100%;justify-content:flex-start;gap:11px;background:none;height:59px;text-align:left;border:0;border-radius:0;padding:0 17px}
+#trendList button:hover{background:#1b2330}
+#trendList button.chosen{background:#292720;box-shadow:inset 3px 0 var(--gold)}
+#trendList button>span:nth-child(2){overflow:hidden;text-overflow:ellipsis}
+#trendList button .money{margin-left:auto;color:#c1cfe3;font-size:13px}
+#trendList small{display:block}
+#trendList .articon{width:33px;height:33px}
+#trendBody{padding:21px 24px}
+.trend-heading .flex{gap:12px}
+.trend-heading h2{font-size:19px;font-weight:600}
+.trend-heading .articon{width:44px;height:44px}
+.trend-heading .chart-tabs{padding:3px;background:var(--input);border-radius:8px}
+.trend-heading .chart-tabs button{padding:6px 13px}
+.trend-heading .chart-tabs button:hover{color:var(--gold)}
+.metrics{display:grid;grid-template-columns:1fr 1fr 1.3fr .9fr;margin:21px 0 19px;padding:18px 0;border-block:1px solid var(--edge)}
+.metrics>div{padding-left:clamp(12px,1.9vw,34px);border-left:1px solid var(--edge)}
+.metrics>div:first-child{padding-left:0;border:0}
+.metrics strong{display:block;font-size:clamp(16px,1.4vw,23px);font-weight:600;margin:3px 0}
+.metrics>div:first-child strong{color:var(--gold)}
+.legend{display:flex;flex-wrap:wrap;align-items:center;gap:7px 20px;color:#c8d1e0;font-size:12px}
+.legend small{margin-left:auto}
+.legend span:before{content:"";display:inline-block;vertical-align:middle;width:16px;height:3px;margin-right:6px;border-radius:3px;background:var(--gold)}
+.legend span:nth-child(2):before{background:var(--green)}
+.legend span:nth-child(3):before{background:#648bc9;width:8px;height:10px;border-radius:2px}
+#timePlot{height:300px;position:relative;cursor:crosshair;margin:13px 0}
+#timePlot svg{width:100%;height:100%;stroke:none;font:12px "Segoe UI",sans-serif}
+#timePlot text{fill:#92a0b5}
+#hoverQuote{position:absolute;z-index:1;top:22px;width:190px;pointer-events:none;padding:12px 14px;border-radius:8px;border:1px solid #344052;background:#0a101af5;font-size:13px;box-shadow:0 5px 24px #0005}
+#hoverQuote .line{margin-top:6px}
+.trend-hint{display:flex;gap:7px;align-items:flex-start;font-size:12px;line-height:1.6;color:var(--muted)}
+.trend-hint svg{color:var(--gold);width:16px}
+#historyTable{margin-top:18px}
+#historyTable>.split{padding:17px 22px}
+#historyTable .scroll-table{overflow:auto;max-height:420px}
+#historyTable th{position:sticky;top:0}
+#historyTable td{height:47px}
+#historyTable tr:hover{background:#1b2330}
+@media(max-width:1120px){
+  nav{gap:14px}
+  nav button{font-size:13px;gap:5px}
+  .top{gap:20px}
+  #trendBody{padding:18px}
+  .tools select{max-width:235px}
+  .headline{flex-wrap:wrap}
+}
+@media(max-width:980px){
+  nav button svg{display:none}
+  .metrics{grid-template-columns:1fr 1fr;gap:16px 0}
+  .metrics>div:nth-child(odd){padding:0;border:0}
+  .trend-heading{flex-wrap:wrap}
+}
+@media(max-width:760px){
+  .top{gap:8px}
+  nav{gap:6px;overflow-x:auto;scrollbar-width:none}
+  nav button{font-size:clamp(12px,3.2vw,13px)}
+  nav button.active:after{bottom:0}
+  .tools select{width:0;max-width:none}
+  .tools{gap:6px}
+  .tools button{padding:0 9px;font-size:13px;gap:4px}
+  .tools button svg{width:15px}
+  #trend{grid-template-columns:minmax(0,1fr);gap:12px}
+  #trend .picker{padding:12px 0 0}
+  .picker>.search{margin-top:10px}
+  #trendList{max-height:110px;margin:7px 0}
+  #trendList button{height:55px}
+  #listSize{display:none}
+  #trendBody{padding:15px}
+  .metrics{margin:14px 0;padding:12px 0}
+  .legend{gap:6px 14px}
+  .legend small{margin:0}
+  .trend-heading .chart-tabs{width:100%}
+  .trend-heading .chart-tabs button{flex:1}
+  #historyTable table{min-width:570px}
+}

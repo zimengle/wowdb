@@ -1,0 +1,12 @@
+/data/
+/Exports/
+/Inbox/
+/backups/
+/vendor/*
+!/vendor/wowdb/
+/vendor/wowdb/*
+!/vendor/wowdb/backend/
+/vendor/wowdb/backend/*
+!/vendor/wowdb/backend/*.py
+__pycache__/
+*.log
