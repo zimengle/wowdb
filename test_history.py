@@ -85,6 +85,12 @@ class ImportTests(unittest.TestCase):
         self.assertFalse(watcher.poll())
         self.assertEqual(watcher.poll()[0]['status'],'added')
         self.assertFalse(watcher.poll())
+        # Touching the same snapshot during automatic background poll skips logging a duplicate row.
+        before_logs=len(importer.recent(100)['logs'])
+        file.write_text(fixture(self.ts)+'-- rewrite\n',encoding='utf8')
+        self.assertFalse(watcher.poll())
+        self.assertEqual(watcher.poll()[0]['status'],'duplicate')
+        self.assertEqual(len(importer.recent(100)['logs']),before_logs)
         with closing(market.connect()) as db,db:
             db.execute('delete from archives')
         self.assertEqual(watcher.poll(True)[0]['status'],'archived')

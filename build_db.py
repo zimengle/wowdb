@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from item_prices import base_no_vendor_ids
 from paths import BASE, DB, ROOT
 
 REV = '5406c853fc91fb89e6ca96f70317ac36c560ccd5'
@@ -30,6 +31,9 @@ def build(repo, root):
             tables[name] = parse_wdc_db2(raw)
             print(name, len(tables[name].records))
     items = map_items_tables(*(tables[n] for n in SECTION_DB2_FILES['items']))
+    blocked = base_no_vendor_ids(tables['ItemSparse.db2'].records)
+    if not blocked:
+        raise ValueError('无法解析 ItemSparse 卖店标记，保留原数据库')
     spells = map_spells_and_recipes(*(tables[n] for n in SECTION_DB2_FILES['spells']))
     valid = sum(r['crafted_item_id'] > 0 and r['reagents_json'] != '[]' for r in spells)
     print(len(items), 'items', len(spells), 'spells', valid, 'crafts')
@@ -41,6 +45,8 @@ def build(repo, root):
         export_sqlite(Path(temp), dict(items=items, spells=spells), ['items', 'spells'])
         db = sqlite3.connect(path)
         with db:
+            db.execute('CREATE TABLE no_vendor_value (item_id INTEGER PRIMARY KEY)')
+            db.executemany('INSERT INTO no_vendor_value VALUES (?)', [(i,) for i in sorted(blocked)])
             db.execute('CREATE TABLE origin (product TEXT, version TEXT, upstream TEXT)')
             db.execute("INSERT INTO origin VALUES ('wowf',?,?)", (casc.active_build.get('version'), REV))
         db.close()

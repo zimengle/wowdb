@@ -1,0 +1,12 @@
+## Interface: 16001, 11507
+## Title: GoldveinSync |cffffcc66金脉角色导出|r
+## Title-zhCN: GoldveinSync |cffffcc66金脉角色导出|r
+## Notes: Export character gear, bags, bank, mail, auctions, gold, professions, learned recipes, cooldowns, talents, reputations & raid lockouts to Goldvein. Type /gv to export.
+## Notes-zhCN: 一键导出角色装备、背包/银行/邮箱/拍卖行物品、金币、专业技能、已学配方、冷却(月布/转化/筛盐器等)、天赋、声望与团本CD到金脉交易台。输入 /gv 导出。
+## Author: Goldvein
+## Version: 1.0.1
+## SavedVariables: GoldveinSyncDB
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+## AddonCompartmentFunc: GoldveinSync_OnCompartmentClick
+
+GoldveinSync.lua

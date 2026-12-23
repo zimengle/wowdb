@@ -128,7 +128,7 @@ def validate_meta(m,stamp):
         raise ValueError('快照标识异常')
 
 
-def ingest(path,source='文件',name=None):
+def ingest(path,source='文件',name=None,log_duplicate=True):
     path=Path(path)
     filename=name or (path.parent.name if path.name.lower()=='meta.json' else path.name)
     results=[]
@@ -158,8 +158,13 @@ def ingest(path,source='文件',name=None):
                         if any(existing[k]!=m[k] for k in ('rows','quantity','itemCount','buyoutCount')):
                             raise ValueError('相同市场和时间的统计冲突，未覆盖原记录')
                         if old[1] and (market.HISTORY.parent/'archives'/old[1]).is_file():
-                            with db:
-                                results.append(event(db,source,filename,'duplicate','同市场同一快照，已去重',m))
+                            if log_duplicate:
+                                with db:
+                                    results.append(event(db,source,filename,'duplicate','同市场同一快照，已去重',m))
+                            else:
+                                results.append(dict(at=int(time.time()),source=source,filename=filename[:160],
+                                                    status='duplicate',market=m.get('key'),ts=m.get('observedAt'),
+                                                    rows=m.get('rows'),message='同市场同一快照，已去重'))
                             continue
                     rows=None
                     if csv_input:
@@ -217,7 +222,9 @@ class Monitor:
         self.retry={}
         INBOX.mkdir(exist_ok=True)
 
-    def poll(self,force=False):
+    def poll(self,force=False,log_duplicate=None):
+        if log_duplicate is None:
+            log_duplicate=force
         results=[]
         current=dict(sources())
         for p in set(self.seen)|set(self.pending)|set(self.errors):
@@ -236,7 +243,7 @@ class Monitor:
                 if self.pending.get(path)!=sig:
                     self.pending[path]=sig
                     continue
-            events=ingest(path,source)
+            events=ingest(path,source,log_duplicate=log_duplicate)
             results.extend(events)
             self.seen[path]=sig
             self.pending.pop(path,None)

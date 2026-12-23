@@ -1,0 +1,145 @@
+/* Quest log, creature inspection and area maps */
+.field-guide {
+  display:grid;
+  grid-template-columns:minmax(350px,2fr) minmax(0,3fr);
+  align-items:start;
+  gap:18px;
+}
+.guide-more {margin-top:18px}
+.journal-row td:first-child {position:relative;padding-left:50px}
+.journal-row td:first-child:before,.atlas-symbol {
+  display:inline-grid;place-items:center;flex:none;
+  width:23px;height:23px;border:1px solid #d29d45;border-radius:50%;
+  color:#ffdf46;background:radial-gradient(circle at 35% 10%,#76502a,#2b1b10 70%);
+  font:bold 20px/1 Georgia,serif;text-shadow:0 1px 2px #240e00;
+  box-shadow:inset 0 0 0 1px #301800,0 1px 3px #0e070589;
+}
+.journal-row td:first-child:before {content:"!";position:absolute;left:15px;top:calc(50% - 12px)}
+.journal-row .name {color:#f5ce85}
+.atlas-symbol.end {color:#ffe976;margin-left:0}
+.atlas-symbol.both {font-size:15px}
+.atlas-symbol.entrance {background:#423271;color:#fff;border-color:#cfb3ff}
+.atlas-symbol.objective,.atlas-symbol.spawn {background:#851f13;color:#fff5bf;font:13px/1 sans-serif;border-color:#ffcf72}
+.journal,.atlas,.creature-card {
+  border:1px solid #755632;border-radius:9px;background:#15191f;
+  box-shadow:inset 0 0 0 2px #100f0d,0 6px 20px #0002;
+}
+.journal-bar,.atlas-bar {
+  display:flex;align-items:center;gap:12px;min-height:52px;padding:9px 17px;
+  background:linear-gradient(#ffffff08,transparent 55%,#0002),linear-gradient(90deg,#39291c,#221d18);
+  color:#f7d48f;border-bottom:1px solid #a17941;
+  box-shadow:inset 0 0 0 3px #15110d,inset 0 0 0 4px #b5823a50;
+}
+.journal-bar {justify-content:space-between}
+.journal-bar b,.atlas-bar strong {font-size:16px;letter-spacing:1.5px}
+.journal-bar span {font-size:12px;color:#dbc097}
+.journal-paper {
+  margin:4px;padding:24px clamp(16px,1.85vw,32px) 18px;
+  color:#39200d;overflow-wrap:anywhere;
+  background:
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' width='160' height='160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.47' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath opacity='.25' filter='url(%23p)' d='M0 0h160v160H0z'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at 75% 25%,#fff2c3ab,transparent 58%),
+    linear-gradient(120deg,#edc580,#f0d193 50%,#d9aa61);
+  box-shadow:inset 0 0 6px #563000cc,inset 0 0 44px #84440877;
+  border:1px solid #d8b069;
+}
+.journal-heading,.journal-contact,.journal-flags,.journal-payout {display:flex;align-items:center;gap:10px}
+.journal-heading {gap:14px;font-size:12px;color:#684516}
+.journal-heading .atlas-symbol {width:44px;height:44px;font-size:38px;outline:1px solid #784313;outline-offset:2px}
+.journal-paper h2,.journal-paper h3 {font-family:STKaiti,KaiTi,"Songti SC",SimSun,serif;color:#382008}
+.journal-paper h2 {font-size:clamp(21px,1.7vw,28px);line-height:1.35;margin-bottom:3px}
+.journal-flags {gap:6px;flex-wrap:wrap;margin:14px 0}
+.journal-flags .badge {margin:0;background:#372514;color:#ffdf9f;border:1px solid #826237}
+.journal-paper h3 {display:flex;align-items:center;gap:12px;font-size:18px;letter-spacing:2px;margin:18px 0 8px}
+.journal-paper h3:after {content:"";height:1px;flex:1;background:linear-gradient(90deg,#835121aa,#7c532600)}
+.journal-paper p {font-size:15px;line-height:1.85;white-space:pre-wrap;margin:4px 0}
+.journal-paper button.db-chip {white-space:normal;max-width:100%;text-align:left}
+.journal-targets {margin:10px 0}
+.journal-contacts {border-block:1px solid #77481565;padding:7px 0;display:grid;gap:5px;margin-top:16px}
+.journal-contact>b {flex:none;font-size:13px}
+.journal-contact .db-chips {margin:0;gap:4px}
+.journal-contact .db-chip.link:not([data-db-open^="item:"]) {
+  border:1px solid transparent;background:transparent;color:#572800;
+  font-size:14px;padding:2px 4px;flex-wrap:wrap;justify-content:start;
+}
+.journal-contact .db-chip.link:hover {text-decoration:underline}
+.journal-contact small,.journal-en {color:#705126}
+.journal-en {margin-top:10px;font:italic 14px Georgia,serif}
+.journal-rewards {padding:15px 22px 20px}
+.journal-payout {color:var(--gold);flex-wrap:wrap;gap:8px 16px}
+.journal-payout b {margin-right:auto;font-size:16px;letter-spacing:1px}
+.journal-rewards .db-section {padding-top:10px;margin-top:10px;border-color:#ffffff14}
+.journal-rewards h3 {color:#cec5b5;font-size:13px}
+.journal-rewards .db-boss-items {grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+.atlas {min-width:0}
+.atlas-bar {padding:8px 13px 8px 17px;flex-wrap:wrap;gap:7px}
+.atlas-bar select {max-width:52%;height:31px;color:#ffdb8f;border-color:#866439;background-color:#221c14}
+.atlas-controls,.creature-tools {display:flex;gap:5px;margin-left:auto}
+.atlas-controls button,.creature-tools button {
+  height:30px;min-width:30px;padding:0 8px;color:#ffe2a0;
+  background:linear-gradient(#453427,#201813);border:1px solid #8c6538;border-radius:5px;
+}
+.atlas-controls button:hover,.creature-tools button:hover,.creature-tools button[aria-pressed=true] {border-color:#ffdf95;background:#5c4125}
+.atlas-window {position:relative;margin:4px;aspect-ratio:3/2;overflow:hidden;isolation:isolate;user-select:none;background:#211c16}
+.atlas-surface,.atlas-pins,.atlas-surface img,.atlas-status {position:absolute;inset:0;width:100%;height:100%}
+.atlas-status,.creature-status {display:grid;place-items:center;color:#e7c891;padding:22px;text-align:center}
+.atlas-window.zoomed {cursor:grab;touch-action:none}
+.atlas-window.zoomed:active {cursor:grabbing}
+.atlas-pin,.atlas-pin:hover {
+  position:absolute;width:26px;height:26px;border:0;padding:0;background:none;
+  transform:translate(-50%,-50%) scale(var(--pin-size,1));border-radius:50%;
+}
+.atlas-pin .atlas-symbol {width:26px;height:26px;border-width:2px;box-shadow:0 0 0 1.5px #311805,0 2px 5px #000c}
+.atlas-pin.objective,.atlas-pin.spawn {z-index:1}
+.atlas-pin.start,.atlas-pin.end,.atlas-pin.both {z-index:2}
+.atlas-pin.objective .atlas-symbol,.atlas-pin.spawn .atlas-symbol {width:13px;height:13px;background:#dc3f21;color:transparent;border-color:#fff2b3}
+.atlas-pins.dense .atlas-pin:is(.objective,.spawn) {width:12px;height:12px}
+.atlas-pins.dense .atlas-pin:is(.objective,.spawn) .atlas-symbol {width:8px;height:8px;border-width:1px;box-shadow:0 0 0 1px #571608}
+.atlas-pin.selected {z-index:3;outline:2px solid white;outline-offset:2px;box-shadow:0 0 0 6px #3e1c08ae,0 0 15px 5px #ffde69}
+.atlas-pin:hover,.atlas-pin:focus-visible {z-index:4;outline:3px solid #fff;outline-offset:1px}
+.atlas-readout,.atlas-key,.atlas-points>div {display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap}
+.atlas-readout {padding:9px 15px;font-size:13px;color:#d4dce6}
+.atlas-readout b {color:var(--gold)}
+.atlas-readout button {color:#ffe6b3}
+.atlas-key {max-height:136px;overflow:auto;padding:3px 12px 7px;gap:5px}
+.atlas-key button,.atlas-points button {font-size:12px;height:auto;padding:4px 8px;white-space:normal}
+.atlas-key button.selected {border-color:#efbc77;color:var(--gold)}
+.atlas-key .atlas-symbol {height:19px;width:19px;font-size:15px}
+.atlas-key .objective {font-size:10px}
+.atlas-points {padding:9px 16px 12px;border-top:1px solid #ffffff10}
+.atlas-points summary {font-size:12px;color:#b2bfce;cursor:pointer}
+.atlas-points>div {max-height:170px;overflow:auto;gap:4px;margin-top:10px}
+.atlas.no-zone .atlas-controls,.atlas.no-zone details,.atlas-key:empty,.atlas-readout:empty {display:none}
+.atlas.no-zone .atlas-window {aspect-ratio:auto;min-height:165px}
+.creature-card {background:linear-gradient(135deg,#1e2229,#101319)}
+.creature-card .db-hero {padding:17px 22px;border-color:#89623266}
+.creature-card h2 {color:#ffda91}
+.creature-card .db-hero small {font-size:14px}
+.creature-view {
+  position:relative;height:clamp(320px,30vw,510px);
+  background:radial-gradient(ellipse 34% 6% at 50% 89%,#060709dd,transparent),
+    radial-gradient(ellipse 55% 16% at 50% 90%,#64523666,transparent),
+    radial-gradient(ellipse at 50% 44%,#48515c,#1f2631 58%,#10141b 92%);
+}
+.creature-view canvas {width:100%;height:calc(100% - 40px);display:block;cursor:grab;touch-action:none}
+.creature-view canvas:active {cursor:grabbing}
+.creature-tools {position:absolute;bottom:10px;left:0;right:0;justify-content:center}
+.creature-status {position:absolute;inset:0}
+.creature-source,.creature-id {font-size:12px;color:#abb6c3;text-align:center}
+.creature-source:not(:empty) {padding-top:10px}
+.creature-id {padding:4px 12px 13px;color:#d0b68a}
+@media(max-width:920px) {
+  .field-guide {grid-template-columns:1fr;gap:12px}
+  .creature-view {height:330px}
+  .journal-paper {padding:18px}
+}
+@media(max-width:550px) {
+  .atlas-bar strong:has(+select:not([hidden])) {display:none}
+  .atlas-bar select {flex:1}
+  .journal-row td:first-child {padding-left:34px}
+  .journal-row td:first-child:before {left:5px}
+  .journal-heading .atlas-symbol {width:34px;height:34px;font-size:28px}
+  .journal-contact {gap:6px}
+  .journal-rewards {padding:12px 15px}
+  .atlas-pin .atlas-symbol {height:21px;width:21px;font-size:16px}
+}

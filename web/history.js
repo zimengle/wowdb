@@ -73,16 +73,27 @@ $('imports').onclick=()=>{
 $('modal').addEventListener('close',()=>clearInterval(importRefresh));
 
 let trendId=Number(stored('trendId',0)), trendWindow=0, trendSearch='',trendOnlyFav=false,trendDiscount=false;
-let historyToken=0, listToken=0, trendItems=[], trendSeries=[], trendObserver;
+let historyToken=0, listToken=0, trendItems=[], trendSeries=[], trendObserver, trendItemsKey='', trendSeriesKey='';
 const periods=[[1,'24 小时'],[7,'7 天'],[30,'30 天'],[0,'全部']];
 function openTrend(id){
   trendId=id;trendSearch='';trendOnlyFav=false;trendDiscount=false;
   save('trendId',id);
-  navigate('trend');
+  navigate('trend',{push:false});
+  syncHash('push');
   window.scrollTo({top:0,behavior:'smooth'});
 }
 
 async function renderTrend(){
+  const curKey=snap?snap.key+':'+snap.observedAt:'';
+  if($('trendList')&&trendItemsKey===curKey&&trendItems.length){
+    ++listToken;
+    trendItems.sort((a,b)=>(fav.has(b.id)-fav.has(a.id))||(b.units-a.units)||a.id-b.id);
+    if(!trendItems.some(r=>r.id===trendId))trendId=trendItems.find(r=>fav.has(r.id))?.id||data.plans[0]?.id||trendItems[0]?.id||0;
+    if($('findTrend'))$('findTrend').value=trendSearch;
+    filterTrend();
+    selectTrend(trendId,false);
+    return;
+  }
   const token=++listToken;
   ++historyToken;
   trendObserver?.disconnect();
@@ -94,16 +105,19 @@ async function renderTrend(){
   try{
     const ids=await api('history-items',args());
     if(token!==listToken||page!=='trend')return;
+    trendItemsKey=curKey;
     trendItems=ids.map(([id,name])=>items[id]||{id,name:name||'物品 #'+id,icon:0,quality:1,units:0})
       .sort((a,b)=>(fav.has(b.id)-fav.has(a.id))||(b.units-a.units)||a.id-b.id);
-    if(!trendItems.some(r=>r.id===trendId))trendId=trendItems.find(r=>fav.has(r.id))?.id||data.plans[0]?.id||trendItems[0]?.id;
-    $('findTrend').oninput=e=>{trendSearch=e.target.value;filterTrend()};
+    const prevId=trendId;
+    if(!trendItems.some(r=>r.id===trendId))trendId=trendItems.find(r=>fav.has(r.id))?.id||data.plans[0]?.id||trendItems[0]?.id||0;
+    $('findTrend').oninput=e=>{trendSearch=e.target.value;filterTrend();syncHash('replace')};
     $('findTrend').onkeydown=e=>{if(e.key==='Enter')$('trendList').querySelector('button')?.click()};
-    $('onlyFav').onclick=()=>{trendOnlyFav=!trendOnlyFav;filterTrend()};
-    $('allQuotes').onclick=()=>{trendDiscount=false;filterTrend()};
-    $('discountQuotes').onclick=()=>{trendDiscount=true;filterTrend()};
+    $('onlyFav').onclick=()=>{trendOnlyFav=!trendOnlyFav;filterTrend();syncHash('replace')};
+    $('allQuotes').onclick=()=>{trendDiscount=false;filterTrend();syncHash('replace')};
+    $('discountQuotes').onclick=()=>{trendDiscount=true;filterTrend();syncHash('replace')};
     filterTrend();
-    selectTrend(trendId);
+    selectTrend(trendId,false);
+    if(trendId!==prevId)syncHash('replace');
   }catch(e){if(token===listToken)$('trendBody').innerHTML=empty(esc(e.message))}
 }
 
@@ -122,17 +136,24 @@ function filterTrend(){
   const none=trendDiscount?'暂无匹配低价<br>需在前 12 份快照中有至少 3 次报价':'没有匹配物品';
   $('trendList').innerHTML=shown.slice(0,80).map(r=>`<button data-quote="${r.id}" class="${r.id===trendId?'chosen':''}">${pic(r)}<span>${esc(r.name)}<small>#${r.id}${fav.has(r.id)?'　★':''}</small></span>${trendDiscount?changeRate(r.low,r.reference):cash(r.low||null)}</button>`).join('')||empty(none);
   $('trendList').scrollTop=0;
-  $('trendList').onclick=e=>{const btn=e.target.closest('[data-quote]');if(btn)selectTrend(+btn.dataset.quote)};
+  $('trendList').onclick=e=>{const btn=e.target.closest('[data-quote]');if(btn)selectTrend(+btn.dataset.quote,true)};
 }
 
-async function selectTrend(id){
+async function selectTrend(id,push=false){
   const token=++historyToken;
+  const curKey=snap?`${snap.key}:${snap.observedAt}:${id}`:'';
   trendId=id;save('trendId',id);
+  if(push)syncHash('push');
   document.querySelectorAll('[data-quote]').forEach(b=>b.classList.toggle('chosen',+b.dataset.quote===id));
+  if(curKey&&trendSeriesKey===curKey&&trendSeries.length){
+    showSeries();
+    return;
+  }
   try{
     const result=await api('history',{...args(),id});
     if(token!==historyToken||page!=='trend')return;
     trendSeries=result.series;
+    trendSeriesKey=curKey;
     showSeries();
   }catch(e){if(token===historyToken)$('trendBody').innerHTML=empty(esc(e.message))}
 }
@@ -157,7 +178,7 @@ function showSeries(){
     <div class="legend"><span>最低价</span><span>加权中位价</span><span>在售件数</span><small>截至 ${fmt(last[0],true)}</small></div>
     <div id="timePlot" tabindex="0" aria-label="价格和在售数量，用左右方向键查看各次快照"></div>
     <div class="trend-hint">${icon('info')}<span>${message} 价格按单件计算，在售量不代表成交量。${item.variants>1?' 该物品包含多个变体。':''}</span></div>`;
-  document.querySelectorAll('[data-window]').forEach(btn=>btn.onclick=()=>{trendWindow=+btn.dataset.window;showSeries()});
+  document.querySelectorAll('[data-window]').forEach(btn=>btn.onclick=()=>{trendWindow=+btn.dataset.window;syncHash('replace');showSeries()});
   trendObserver?.disconnect();
   trendObserver=new ResizeObserver(()=>{if(page==='trend'&&$('timePlot'))drawHistory(points)});
   trendObserver.observe($('timePlot'));

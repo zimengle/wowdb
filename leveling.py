@@ -1,12 +1,13 @@
 """Live-price-aware profession leveling planner using DungeonsForeverProf & local DB.
 Reads only static Lua data literals (never executes Lua). Monetary values use copper."""
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 from contextlib import closing
 from math import ceil, floor
 import re
 import sqlite3
 
 import engine
+from item_prices import no_vendor_ids, sell_price
 from paths import DB, PROF
 
 CAP = 300
@@ -185,6 +186,23 @@ def _as_dict(x):
     return x if isinstance(x, dict) else {}
 
 
+def _item_sell(iid, row, meta, db):
+    price = row.get('sell')
+    # Missing dynamic equipment prices in the raw DB are also stored as zero.
+    # Only a zero from the game cache is an explicit quote.
+    if row.get('sellSource') in ('wowdb', '未知') and not price:
+        price = None
+    return sell_price(iid, price, meta.get('sellPriceCopper'), db.get('sell_price_copper'))
+
+
+def _icon_id(v):
+    if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+        return v
+    if isinstance(v, str) and v.isdigit():
+        return int(v)
+    return 0
+
+
 class Catalog:
     """Lazy-loaded static leveling metadata from DungeonsForeverProf & local DB."""
 
@@ -198,6 +216,10 @@ class Catalog:
         self.learning = {}
         self.vendor_offers = {}
         self.drops = {}
+        self.extra_sources = {}
+        self.recipes_by_output = defaultdict(list)
+        self.spell_by_teaching_item = {}
+        self.recipe_items_by_name = {}
         self.npcs = {}
         self.items_meta = {}
         self.zones = {}
@@ -221,8 +243,8 @@ class Catalog:
         zh = PROF / 'Locales' / 'zhCN.lua'
         if zh.is_file():
             txt = zh.read_text(encoding='utf-8-sig')
-            for sec in ('item', 'spell', 'npc', 'zone', 'quest', 'faction',
-                        'station', 'profession', 'rank', 'cond'):
+            for sec in ('item', 'spell', 'spell_effect', 'npc', 'npc_tag', 'zone', 'quest', 'faction',
+                        'station', 'profession', 'rank', 'cond', 'currency', 'object'):
                 self.loc[sec] = _as_dict(_extract_section(txt, f'\n  {sec} = {{'))
         ent = PROF / 'Entities.lua'
         if ent.is_file():
@@ -238,6 +260,7 @@ class Catalog:
             self.learning = _as_dict(_extract_section(txt, '    learningRoutes = {'))
             self.vendor_offers = _as_dict(_extract_section(txt, '    vendorOffers = {'))
             self.drops = _as_dict(_extract_section(txt, '    drops = {'))
+            self.extra_sources = _as_dict(_extract_section(txt, '    extraSources = {'))
         sysf = PROF / 'Systems.lua'
         if sysf.is_file():
             txt = sysf.read_text(encoding='utf-8-sig')
@@ -301,7 +324,18 @@ class Catalog:
                 )
                 self.recipes_by_prof[slug].append(item)
                 self.recipes_by_spell[sid] = item
+                if item['output']:
+                    self.recipes_by_output[item['output']].append(item)
             self.recipes_by_prof[slug].sort(key=lambda r: (r['learnedAt'], r['yellow'], r['spell']))
+        for iid, meta in self.db_items.items():
+            if meta.get('class_id') == 9 and meta.get('name'):
+                self.recipe_items_by_name.setdefault(meta['name'], int(iid))
+        for sid, ent in self.learning.items():
+            if not isinstance(sid, int) or not isinstance(ent, dict):
+                continue
+            for rt in _as_list(ent.get('routes')):
+                if isinstance(rt, dict) and rt.get('kind') == 'item' and rt.get('teachingItemID'):
+                    self.spell_by_teaching_item.setdefault(int(rt['teachingItemID']), sid)
 
     def item_name(self, iid, book=None):
         v = self.loc['item'].get(iid)
@@ -315,8 +349,10 @@ class Catalog:
 
     def item_icon(self, iid, book=None):
         if book and iid in book and book[iid].get('icon'):
-            return book[iid]['icon']
-        return int(_as_dict(self.items_meta.get(iid)).get('icon') or 0)
+            ic = _icon_id(book[iid]['icon'])
+            if ic:
+                return ic
+        return _icon_id(_as_dict(self.items_meta.get(iid)).get('icon'))
 
     def item_quality(self, iid, book=None):
         if book and iid in book and book[iid].get('quality') is not None:
@@ -327,12 +363,8 @@ class Catalog:
         return int(self.db_items.get(iid, {}).get('quality') or 1)
 
     def item_sell(self, iid, book=None):
-        if book and iid in book and book[iid].get('sell'):
-            return int(book[iid]['sell'])
         meta = _as_dict(self.items_meta.get(iid))
-        if meta.get('sellPriceCopper'):
-            return int(meta['sellPriceCopper'])
-        return int(self.db_items.get(iid, {}).get('sell_price_copper') or 0)
+        return _item_sell(iid, (book or {}).get(iid, {}), meta, self.db_items.get(iid, {}))
 
     def spell_name(self, sid):
         v = self.loc['spell'].get(sid)
@@ -343,6 +375,7 @@ class Catalog:
     def npc_info(self, nid):
         raw = _as_dict(self.npcs.get(nid))
         name = self.loc['npc'].get(nid) or f'NPC #{nid}'
+        tag = self.loc['npc_tag'].get(nid) or ''
         fac = raw.get('faction') or 'N'
         spawns = _as_list(raw.get('spawns'))
         best = spawns[0] if spawns else {}
@@ -352,10 +385,14 @@ class Catalog:
                 best = sp
                 break
         aid = best.get('areaID')
+        if aid is None:
+            aids = _as_list(raw.get('areaIDs'))
+            if aids:
+                aid = aids[0]
         zmeta = _as_dict(self.zones.get(aid))
         zname = self.loc['zone'].get(aid) or ''
         coord = f"{best['x']},{best['y']}" if best.get('x') is not None and best.get('y') is not None else ''
-        return dict(id=nid, name=name, faction=fac, zone=zname, coord=coord,
+        return dict(id=nid, name=name, tag=tag, faction=fac, zone=zname, coord=coord,
                     capital=bool(zmeta.get('isCapital')))
 
     def station_name(self, key):
@@ -590,6 +627,542 @@ def learn_info(cat, rec, faction, book):
     return best
 
 
+EXTRA_SOURCE_ZH = {
+    'contained_in_item': '开启物品',
+    'contained_in_object': '开启宝箱/物体',
+    'fished': '钓鱼',
+    'pickpocketed': '偷窃',
+    'gathered': '采集',
+    'mined': '采矿',
+    'skinned': '剥皮',
+}
+RECIPE_PREFIXES = ('配方：', '图样：', '设计图：', '结构图：', '公式：', '食谱：', '手册：')
+
+
+def faction_from_key(key):
+    parts = str(key or '').split('/')
+    if 'Alliance' in parts:
+        return 'A'
+    if 'Horde' in parts:
+        return 'H'
+    return 'N'
+
+
+def _fmt_copper(c):
+    c = int(round(c))
+    sign = '−' if c < 0 else ''
+    a = abs(c)
+    g, rem = divmod(a, 10000)
+    s, cp = divmod(rem, 100)
+    parts = []
+    if g:
+        parts.append(f'{g}金')
+    if s:
+        parts.append(f'{s}银')
+    if cp or not parts:
+        parts.append(f'{cp}铜')
+    return sign + ''.join(parts)
+
+
+def _rep_text(cat, conds):
+    for c in _as_list(conds):
+        if isinstance(c, dict) and c.get('kind') == 'reputation':
+            fid = c.get('factionID')
+            fname = cat.loc['faction'].get(fid) or f'声望 #{fid}'
+            st = STANDING_ZH.get(int(c.get('minStanding') or 6), '')
+            return f'{fname} · {st}' if st else fname
+    return ''
+
+
+def _quest_info(cat, qid, faction):
+    raw = _as_dict(cat.quests.get(qid))
+    qfac = raw.get('faction') or 'N'
+    if faction in ('A', 'H') and qfac in ('A', 'H') and qfac != faction:
+        return None
+    qname = cat.loc['quest'].get(qid)
+    if isinstance(qname, dict):
+        qname = qname.get('name')
+    qname = qname or f'任务 #{qid}'
+    zname = cat.loc['zone'].get(raw.get('areaID')) or ''
+    npc = None
+    for nid in _as_list(raw.get('startNpcIDs')):
+        info = cat.npc_info(int(nid))
+        if info['faction'] in (faction, 'N', 'Neutral', ''):
+            npc = info
+            break
+    return dict(
+        id=int(qid), name=qname, zone=zname or (npc['zone'] if npc else ''),
+        minLevel=int(raw.get('minLevel') or 0),
+        npc=npc['name'] if npc else '', coord=npc['coord'] if npc else '',
+    )
+
+
+def _vendor_offers_detail(cat, tid, faction, book, route_rep=''):
+    vo = _as_dict(cat.vendor_offers.get(tid))
+    usable = []
+    opp_count = 0
+    seen = set()
+    for o in _as_list(vo.get('offers')):
+        if not isinstance(o, dict):
+            continue
+        conds = _as_list(o.get('conditions'))
+        if any(c.get('kind') == 'faction' and c.get('side') not in (faction, 'N', None) for c in conds):
+            opp_count += 1
+            continue
+        nid = o.get('npcID')
+        info = cat.npc_info(int(nid)) if nid else dict(id=0, name='商人', tag='', faction='N', zone='', coord='', capital=False)
+        if faction in ('A', 'H') and info['faction'] in ('A', 'H') and info['faction'] != faction:
+            opp_count += 1
+            continue
+        price = int(o.get('priceCopper') or 0)
+        max_stock = int(o.get('maxStock', -1))
+        limited = max_stock != -1
+        currencies = [
+            dict(id=int(c['currencyID']),
+                 name=cat.loc['currency'].get(int(c['currencyID'])) or f"货币 #{c['currencyID']}",
+                 amount=int(c.get('amount') or 0))
+            for c in _as_list(o.get('currencies')) if isinstance(c, dict) and c.get('currencyID')
+        ]
+        cost_items = [
+            dict(id=int(c['itemID']),
+                 name=cat.item_name(int(c['itemID']), book),
+                 count=int(c.get('count') or 0))
+            for c in _as_list(o.get('costItems')) if isinstance(c, dict) and c.get('itemID')
+        ]
+        rep = _rep_text(cat, conds) or route_rep
+        key = (info['id'], price, max_stock, rep, tuple((x['id'], x['amount']) for x in currencies),
+               tuple((x['id'], x['count']) for x in cost_items))
+        if key in seen:
+            continue
+        seen.add(key)
+        usable.append(dict(
+            id=info['id'], name=info['name'], tag=info['tag'], zone=info['zone'],
+            coord=info['coord'], faction=info['faction'], capital=info['capital'],
+            price=price, maxStock=max_stock, limited=limited,
+            currencies=currencies, costItems=cost_items, rep=rep,
+        ))
+
+    def _vrank(v):
+        is_exch = bool(v['currencies'] or v['costItems'])
+        tier = 0 if (v['price'] > 0 and not v['limited'] and not v['rep'] and not is_exch) else (
+            1 if (v['price'] > 0 and not v['limited'] and not is_exch) else (
+                2 if (v['price'] > 0 and v['limited'] and not is_exch) else 3
+            )
+        )
+        return (tier, not v['capital'], v['price'] or 10**12, v['faction'] != faction, v['id'])
+
+    usable.sort(key=_vrank)
+    return usable, opp_count
+
+
+def exchange_part(amount, name):
+    return f'{amount} 个{name}' if amount > 0 else f'{name}（数量待确认）'
+
+
+def exchange_summary(offers):
+    """Collapse identical quotes, but keep each distinct cost tied to its merchant."""
+    by_cost = defaultdict(list)
+    for merchant, cost in offers:
+        if cost and merchant not in by_cost[cost]:
+            by_cost[cost].append(merchant)
+    if len(by_cost) <= 1:
+        return next(iter(by_cost), '')
+    return ' / '.join(f'{"、".join(names)} {cost}' for cost, names in by_cost.items())
+
+
+def _exchange_text(v):
+    parts = [exchange_part(c['amount'], c['name']) for c in v.get('currencies', ())]
+    parts += [exchange_part(c['count'], c['name']) for c in v.get('costItems', ())]
+    if v.get('price', 0) > 0:
+        parts.insert(0, _fmt_copper(v['price']))
+    return ' + '.join(parts)
+
+
+def recipe_source(cat, spell, faction, book=None, full=False):
+    """Resolve how a crafting spell is learned/bought, vendor prices, availability/ease,
+    and live AH recipe scroll price. Returns compact summary when full=False, or full detail."""
+    if spell is None:
+        return None
+    spell = int(spell)
+    if spell < 0:
+        base = dict(kind='free', label='专业自带', ease='直接可用', easy=True, itemId=0, buyCost=0, bind=0)
+        if full:
+            base.update(easeNote='附魔专业直接右键精华拆分或合并，无需额外配方。',
+                        trainers=[], vendors=[], quests=[], drops=[], extras=[], craftedBy=[],
+                        specReq='', station='', tools=[])
+        return base
+    if not cat or not cat.available:
+        return None
+    rec = cat.recipes_by_spell.get(spell) or {}
+    entry = _as_dict(cat.learning.get(spell))
+    routes = _as_list(entry.get('routes'))
+    has_auto = False
+    trainer_raw = []
+    total_trainers = 0
+    quest_ids = []
+    item_routes = []
+    for rt in routes:
+        if not isinstance(rt, dict):
+            continue
+        conds = _as_list(rt.get('conditions'))
+        if any(c.get('kind') == 'faction' and c.get('side') not in (faction, 'N', None) for c in conds):
+            continue
+        k = rt.get('kind')
+        if k == 'autoGrant':
+            has_auto = True
+        elif k == 'trainer':
+            trainer_raw.extend(_as_list(rt.get('trainers')))
+            total_trainers = max(total_trainers, int(rt.get('totalTrainerCount') or 0))
+        elif k == 'quest':
+            quest_ids.extend(int(q) for q in _as_list(rt.get('questIDs')))
+        elif k == 'item' and rt.get('teachingItemID'):
+            item_routes.append((int(rt['teachingItemID']), conds, [int(q) for q in _as_list(rt.get('questIDs'))]))
+    if not routes:
+        sname = cat.spell_name(spell)
+        for pref in RECIPE_PREFIXES:
+            tid = cat.recipe_items_by_name.get(pref + sname)
+            if tid:
+                item_routes.append((tid, [], []))
+                break
+
+    trainers = cat.pick_npcs(trainer_raw, faction, limit=5 if full else 1) if trainer_raw else []
+    for _, _, qids in item_routes:
+        quest_ids.extend(qids)
+    quests = []
+    seen_q = set()
+    for qid in quest_ids:
+        if qid in seen_q:
+            continue
+        seen_q.add(qid)
+        qi = _quest_info(cat, qid, faction)
+        if qi:
+            quests.append(qi)
+
+    # Pick the best teaching item route (usually 1; if several, prefer cheapest/easiest).
+    tid = 0
+    item_name = ''
+    item_quality = 1
+    non_ah = False
+    base_buy = 0
+    route_rep = ''
+    vendors = []
+    opp_vendors = 0
+    ah_price = ah_median = None
+    ah_units = ah_lots = 0
+    drops = []
+    extras = []
+    crafted_by = []
+
+    if item_routes:
+        tid, item_conds, _ = item_routes[0]
+        route_rep = _rep_text(cat, item_conds)
+        item_name = cat.item_name(tid, book)
+        item_quality = cat.item_quality(tid, book)
+        meta = _as_dict(cat.items_meta.get(tid))
+        db_row = cat.db_items.get(tid, {})
+        non_ah = bool(meta.get('nonAuctionable') or meta.get('bindType') == 1 or db_row.get('bonding') in (1, 4))
+        base_buy = int(meta.get('buyPriceCopper') or db_row.get('buy_price_copper') or 0)
+        vendors, opp_vendors = _vendor_offers_detail(cat, tid, faction, book, route_rep=route_rep)
+        ah_r = book.get(tid) if book else None
+        if ah_r and ah_r.get('levels'):
+            ah_price = round(ah_r['low'])
+            ah_median = round(ah_r['median']) if ah_r.get('median') else None
+            ah_units = int(ah_r.get('units') or 0)
+            ah_lots = int(ah_r.get('lots') or 0)
+        if full or not vendors:
+            for dr in sorted(_as_list(cat.drops.get(tid)), key=lambda r: -(r.get('dropRatePct') or 0))[:3]:
+                if not isinstance(dr, dict):
+                    continue
+                nid = dr.get('npcID')
+                drops.append(dict(
+                    npc=cat.loc['npc'].get(nid) or f'NPC #{nid}',
+                    zone=cat.loc['zone'].get(dr.get('areaID')) or '',
+                    rate=round(float(dr.get('dropRatePct') or 0), 2),
+                    minLevel=int(dr.get('minLevel') or 0),
+                    maxLevel=int(dr.get('maxLevel') or 0),
+                ))
+            for ex in sorted(_as_list(cat.extra_sources.get(tid)), key=lambda r: -(r.get('dropRatePct') or 0))[:3]:
+                if not isinstance(ex, dict):
+                    continue
+                sk = str(ex.get('sourceKind') or '')
+                tt = str(ex.get('targetType') or '')
+                tg = ex.get('targetID')
+                tname = (cat.item_name(int(tg), book) if tt == 'item' and tg else
+                         cat.loc['object'].get(tg) if tt == 'object' else
+                         cat.loc['zone'].get(tg) if tt == 'zone' else
+                         cat.loc['npc'].get(tg) if tt == 'npc' else '') or (f'#{tg}' if tg else '')
+                extras.append(dict(
+                    kind=EXTRA_SOURCE_ZH.get(sk, sk or '其他'),
+                    name=tname,
+                    rate=round(float(ex.get('dropRatePct') or 0), 2),
+                ))
+            for cr in cat.recipes_by_output.get(tid, ()):
+                crafted_by.append(dict(
+                    spell=cr['spell'], prof=PROF_BY_SLUG[cr['slug']][1],
+                    name=cr['name'], skill=cr['learnedAt'],
+                ))
+
+    spec_req = cat.spell_name(rec['spec']) if rec.get('spec') else ''
+    station = cat.station_name(rec['station']) if rec.get('station') else ''
+    tools = [cat.item_name(TOOL_ITEM_BY_KEY[t], book) if t in TOOL_ITEM_BY_KEY else t for t in (rec.get('tools') or ())]
+
+    gold_unlim_free = [v for v in vendors if v['price'] > 0 and not v['limited'] and not v['rep'] and not v['currencies'] and not v['costItems']]
+    gold_unlim_rep = [v for v in vendors if v['price'] > 0 and not v['limited'] and v['rep'] and not v['currencies'] and not v['costItems']]
+    gold_lim = [v for v in vendors if v['price'] > 0 and v['limited'] and not v['currencies'] and not v['costItems']]
+    exch_v = [v for v in vendors if v['currencies'] or v['costItems']]
+    gold_all = gold_unlim_free + gold_unlim_rep + gold_lim
+
+    vendor_price = min(v['price'] for v in gold_all) if gold_all else None
+    vendor_price_max = max(v['price'] for v in gold_all) if gold_all else None
+    vendor_limited = bool(gold_lim and not gold_unlim_free and not gold_unlim_rep)
+    vendor_stock = max(v['maxStock'] for v in gold_lim) if vendor_limited else -1
+    rep_req = route_rep or (vendors[0]['rep'] if vendors and all(v['rep'] for v in vendors) else '')
+    exch_text = exchange_summary((v['name'], _exchange_text(v)) for v in exch_v)
+
+    # Determine primary classification, ease assessment, and cheapest gold purchase cost.
+    buy_cost = None
+    ease_note = ''
+    if has_auto:
+        kind, label, ease, easy, buy_cost = 'free', '自动学会', '直接可用', True, 0
+        ease_note = '学习专业后自动学会，免费。'
+    elif trainers:
+        kind, label, ease, easy, buy_cost = 'trainer', '训练师', '很好学', True, 0
+        ease_note = '找对应专业训练师直接学习（需达到对应技能点）。'
+    elif gold_unlim_free:
+        v0 = min(v['price'] for v in gold_unlim_free)
+        kind, label, ease, easy = 'vendor', '商店不限量', '很好买', True
+        buy_cost = min(v0, ah_price) if ah_price is not None else v0
+        if ah_price is not None and ah_price < v0:
+            ease_note = f'商人无限量直售（{_fmt_copper(v0)}），当前拍卖行更便宜（{_fmt_copper(ah_price)}，省 {_fmt_copper(v0 - ah_price)}）。'
+        elif ah_price is not None and ah_price > v0:
+            ease_note = f'商人无限量直售（{_fmt_copper(v0)}），随时可买；比拍卖行便宜 {_fmt_copper(ah_price - v0)}，建议直接找商人买。'
+        else:
+            ease_note = f'商人无限量直售（{_fmt_copper(v0)}），随时有货，不用抢购。'
+    elif gold_unlim_rep:
+        v0 = min(v['price'] for v in gold_unlim_rep)
+        rtxt = gold_unlim_rep[0]['rep']
+        kind, label, ease, easy = 'rep', '声望商店', '需声望', False
+        buy_cost = min(v0, ah_price) if (ah_price is not None and not non_ah) else v0
+        ease_note = f'达到声望要求（{rtxt}）后商人无限量直售（{_fmt_copper(v0)}）。'
+        if ah_price is not None and not non_ah:
+            ease_note += f' 当前拍卖行亦有售（{_fmt_copper(ah_price)}，{ah_units} 件）。'
+    elif exch_v:
+        kind = 'exchange'
+        label = '货币兑换' if exch_v[0]['currencies'] else '以物换图'
+        ease, easy = '需兑换', False
+        buy_cost = ah_price if (ah_price is not None and not non_ah) else None
+        if len(exch_v) > 1:
+            ease_note = f'商人兑换条件：{exch_text}'
+        else:
+            ease_note = f'在商人处用 {exch_text} 兑换' + ('（不限量）' if not exch_v[0]['limited'] else f'（限量 {exch_v[0]["maxStock"]} 本）')
+        if len(exch_v) == 1 and exch_v[0]['rep']:
+            ease_note += f'，需声望 {exch_v[0]["rep"]}'
+        ease_note += '。'
+        if ah_price is not None and not non_ah:
+            ease_note += f' 当前拍卖行亦可直购（{_fmt_copper(ah_price)}）。'
+    elif gold_lim:
+        v0 = min(v['price'] for v in gold_lim)
+        kind, label, easy = 'limited', '限量商店', False
+        ease = '限量店/AH有货' if (ah_price is not None and ah_units >= 3) else '不好买(限量)'
+        buy_cost = ah_price if ah_price is not None else v0
+        ease_note = f'商人限量供应（库存上限 {vendor_stock} 本，店价 {_fmt_copper(v0)}），需蹲点刷新，不太好买'
+        if gold_lim[0]['rep']:
+            ease_note += f'，且需声望 {gold_lim[0]["rep"]}'
+        if ah_price is not None:
+            ease_note += f'；当前拍卖行有 {ah_units} 件在售（最低 {_fmt_copper(ah_price)}），急用可直接拍。'
+        elif non_ah:
+            ease_note += '；图纸拾取绑定，无法在拍卖行购买。'
+        else:
+            ease_note += '；当前拍卖行暂无在售。'
+    elif quests:
+        kind, label, ease, easy = 'quest', '任务获取', '任务获取', False
+        buy_cost = ah_price if (ah_price is not None and not non_ah) else 0
+        ease_note = f'完成任务「{quests[0]["name"]}」获取'
+        if ah_price is not None and not non_ah:
+            ease_note += f'；当前拍卖行亦可直购（{_fmt_copper(ah_price)}，{ah_units} 件）。'
+        else:
+            ease_note += '。'
+    elif ah_price is not None:
+        kind, label, easy = 'ah', 'AH可买', False
+        ease = '很好买(AH现货足)' if ah_units >= 10 else ('较易买(AH有货)' if ah_units >= 3 else '可买(AH现货少)')
+        buy_cost = ah_price
+        origin = ('怪物掉落' if drops else ('宝箱/活动产出' if extras else ('其他专业制作' if crafted_by else '非商店渠道')))
+        ease_note = f'无本阵营 NPC 直售（{origin}），当前拍卖行有 {ah_units} 件在售，最低 {_fmt_copper(ah_price)}。'
+    elif drops:
+        kind, label, ease, easy = 'drop', '掉落图纸', '较难获取', False
+        ease_note = '需刷怪掉落（' + ('拾取绑定，不可拍卖行购买' if non_ah else '当前拍卖行暂无在售') + '）。'
+    elif extras:
+        kind, label, ease, easy = 'extra', '宝箱/活动', '较难获取', False
+        ease_note = '来自宝箱/礼包/活动等途径（' + ('拾取绑定' if non_ah else '当前拍卖行暂无在售') + '）。'
+    elif crafted_by:
+        kind, label, ease, easy = 'craft', '跨专业做图', '需跨专业/AH', False
+        ease_note = f'由{crafted_by[0]["prof"]}制作图纸，当前拍卖行暂无在售。'
+    elif rep_req:
+        kind, label, ease, easy = 'rep', '声望图纸', '需声望', False
+        ease_note = f'需声望要求（{rep_req}），' + ('拾取绑定。' if non_ah else '当前拍卖行暂无在售。')
+    elif opp_vendors > 0:
+        kind, label, ease, easy = 'other', '对立阵营店', '对立阵营', False
+        ease_note = '仅对立阵营 NPC 商人出售' + ('，且拾取绑定。' if non_ah else '，当前本阵营拍卖行暂无在售。')
+    else:
+        kind = 'unknown'
+        label = '拾取绑定' if non_ah else '未收录来源'
+        ease = '较难获取' if non_ah else '未知'
+        easy = False
+        ease_note = ('图纸拾取绑定，本地资料暂未收录具体掉落/兑换点。' if non_ah
+                     else '本地资料暂未收录该配方的具体获取途径。')
+
+    if spec_req:
+        easy = False
+        ease_note += f' 另需专业专精：{spec_req}。'
+
+    summary = dict(
+        kind=kind, label=label, ease=ease, easy=easy,
+        itemId=tid, bind=1 if non_ah else 0,
+    )
+    if vendor_price is not None:
+        summary['vendorPrice'] = vendor_price
+        if vendor_limited:
+            summary['vendorLimited'] = True
+            summary['vendorStock'] = vendor_stock
+    if exch_text:
+        summary['exchange'] = exch_text
+    if ah_price is not None:
+        summary['ahPrice'] = ah_price
+        summary['ahUnits'] = ah_units
+    if buy_cost is not None:
+        summary['buyCost'] = buy_cost
+    if spec_req:
+        summary['specReq'] = spec_req
+    if not full:
+        return summary
+
+    summary.update(
+        itemName=item_name, itemQuality=item_quality, itemIcon=cat.item_icon(tid, book) if tid else 0,
+        nonAuctionable=non_ah,
+        baseBuyPrice=base_buy, vendorPriceMax=vendor_price_max,
+        ahMedian=ah_median, ahLots=ah_lots, easeNote=ease_note,
+        trainers=trainers, totalTrainers=total_trainers,
+        vendors=vendors[:6], oppVendors=opp_vendors,
+        quests=quests[:4], drops=drops, extras=extras, craftedBy=crafted_by,
+        repReq=rep_req, station=station, tools=tools,
+    )
+    return summary
+
+
+def item_tooltip(cat, iid, faction, book=None, spell=None, watchlist=None, db_items=None):
+    """Build standard WoW GameTooltip structured data for an item (and optional crafting spell)."""
+    import market
+    iid = int(iid)
+    book = book or {}
+    r = book.get(iid) or {}
+    db = (cat.db_items if cat else (db_items or {})).get(iid) or {}
+    meta = _as_dict(cat.items_meta.get(iid)) if cat else {}
+
+    name = r.get('name') or (cat.item_name(iid, book) if cat else db.get('name')) or f'物品 #{iid}'
+    quality = int(r['quality']) if r.get('quality') is not None else (
+        int(meta['quality']) if meta.get('quality') is not None else int(db.get('quality') or 1))
+    icon = _icon_id(r.get('icon')) or _icon_id(meta.get('icon'))
+    cls_id = int(r['cls']) if r.get('cls') not in (None, -1) else int(db.get('class_id', -1))
+    sub_id = int(db.get('subclass_id') or 0)
+    inv_type = int(db.get('inventory_type') or 0)
+    item_level = int(db.get('item_level') or 0)
+    req_level = int(db.get('required_level') or 0)
+    max_stack = max(1, int(r.get('maxStack') or db.get('max_stack') or 1))
+    delay_ms = int(db.get('item_delay_ms') or 0)
+    bind_code = int(db.get('bonding') or meta.get('bindType') or 0)
+    bonding = market.BONDINGS.get(bind_code, '')
+    if not bonding and meta.get('nonAuctionable'):
+        bonding = '拾取后绑定'
+    category = r.get('category') or market.CLASSES.get(cls_id, '')
+    subclass = r.get('sub') or market.SUBCLASSES.get((cls_id, sub_id), '')
+    slot = market.INVENTORY_TYPES.get(inv_type, '')
+    if slot and subclass == slot:
+        subclass = ''
+    desc = (db.get('description') or '').strip()
+
+    sell = _item_sell(iid, r, meta, db)
+    blocked = iid in no_vendor_ids()
+    sell_source = '物品属性' if blocked else r.get('sellSource') or ('wowdb' if db else '')
+
+    # Determine spell context: explicit craft spell, teaching scroll's spell, or primary crafting recipe.
+    spell_id = int(spell) if spell is not None else None
+    taught_spell = cat.spell_by_teaching_item.get(iid) if (cat and cls_id == 9) else None
+    eff_spell = spell_id if spell_id is not None else taught_spell
+    rec = None
+    if cat:
+        if eff_spell is not None and eff_spell > 0:
+            rec = cat.recipes_by_spell.get(eff_spell)
+        elif eff_spell is None:
+            cand_recs = cat.recipes_by_output.get(iid)
+            if cand_recs:
+                rec = cand_recs[0]
+                eff_spell = rec['spell']
+
+    spell_effect = ''
+    if cat and eff_spell and eff_spell > 0:
+        se = (cat.loc.get('spell_effect') or {}).get(eff_spell)
+        if isinstance(se, str):
+            spell_effect = se.strip()
+
+    out = dict(
+        id=iid, name=name, quality=quality, icon=icon,
+        itemLevel=item_level, reqLevel=req_level, bonding=bonding,
+        slot=slot, category=category, subclass=subclass,
+        maxStack=max_stack, speed=round(delay_ms / 1000, 2) if (cls_id == 2 and delay_ms > 0) else 0,
+        desc=desc, isRecipe=(cls_id == 9),
+        sell=sell, sellSource=sell_source, noVendorValue=blocked,
+    )
+    if spell_effect:
+        out['spellEffect'] = spell_effect
+
+    # Live market info from current snapshot.
+    if r and r.get('levels'):
+        mkt = dict(low=round(r['low']), median=round(r['median']) if r.get('median') else 0,
+                   units=int(r.get('units') or 0), lots=int(r.get('lots') or 0),
+                   variants=len(r.get('variants') or ()))
+        if watchlist and iid in watchlist:
+            mkt['dailySold'], mkt['grade'] = watchlist[iid]
+        out['market'] = mkt
+    elif watchlist and iid in watchlist:
+        out['market'] = dict(low=0, units=0, lots=0, dailySold=watchlist[iid][0], grade=watchlist[iid][1])
+
+    # Recipe / Crafting metadata (for crafted items or recipe scrolls).
+    if rec:
+        prof_name = PROF_BY_SLUG[rec['slug']][1] if rec.get('slug') in PROF_BY_SLUG else ''
+        mats = [dict(id=mi, name=cat.item_name(mi, book), qty=mn) for mi, mn in rec.get('mats', ())]
+        craft_info = dict(
+            spell=rec['spell'], prof=prof_name, skill=rec.get('learnedAt', 0),
+            yieldMin=rec.get('yieldMin', 1), cd=rec.get('cd', 0),
+            station=cat.station_name(rec['station']) if rec.get('station') else '',
+            specReq=cat.spell_name(rec['spec']) if rec.get('spec') else '',
+            tools=[cat.item_name(TOOL_ITEM_BY_KEY[t], book) if t in TOOL_ITEM_BY_KEY else t for t in (rec.get('tools') or ())],
+            mats=mats,
+        )
+        if taught_spell and rec.get('output'):
+            oid = rec['output']
+            craft_info['outputId'] = oid
+            craft_info['outputName'] = cat.item_name(oid, book)
+            craft_info['outputQuality'] = cat.item_quality(oid, book)
+            if oid in book and book[oid].get('levels'):
+                craft_info['outputLow'] = round(book[oid]['low'])
+        src = recipe_source(cat, rec['spell'], faction, book, full=False)
+        if src:
+            craft_info['learn'] = src
+        out['craft'] = craft_info
+    elif spell_id is not None and spell_id < 0:
+        out['craft'] = dict(spell=spell_id, prof='附魔', skill=0, convert=True,
+                            learn=recipe_source(cat, spell_id, faction, book, full=False))
+    elif cat and cls_id == 9:
+        # Recipe scroll not matched to a live recipe (e.g. enchants/books): still show vendor/drop hint if known.
+        vs, _ = _vendor_offers_detail(cat, iid, faction, book)
+        if vs:
+            v0 = vs[0]
+            out['vendorHint'] = dict(name=v0['name'], zone=v0['zone'], coord=v0['coord'],
+                                     price=v0['price'], limited=v0['limited'], maxStock=v0['maxStock'],
+                                     exchange=_exchange_text(v0) if (v0['currencies'] or v0['costItems']) else '')
+    return out
+
+
 def _tier_allowed(tier, sources):
     if sources == 'easy':
         return tier in ('free', 'trainer', 'vendor')
@@ -705,7 +1278,7 @@ def _output_recovery(cat, rec, qty, book, offers, mode, fee=5, share=5):
             cap_q = max(1, floor(r['units'] * share / 100))
             ah_q = min(qty, cap_q)
             rem_q = qty - ah_q
-            return ah_q * ah_unit + rem_q * sell, ('ah' if rem_q == 0 else 'mix')
+            return ah_q * ah_unit + rem_q * sell, ('mix' if rem_q and sell else 'ah')
     return (v_total, 'vendor') if v_total > 0 else (0, 'none')
 
 
@@ -1143,7 +1716,7 @@ def _materialize_route(cat, slug, ops, recipes, learn_map, unit_prices, rec_est,
             itemId=li.get('itemId', 0), itemName=li.get('itemName', ''),
             npcs=li.get('npcs', []), detail=li.get('detail', ''),
         ))
-    ranks = rank_milestones(cat, slug, faction, book, start, target)
+    ranks = rank_milestones(cat, slug, faction, book, start, target) if target > start else []
     books_cost = sum(r['book']['cost'] for r in ranks if r.get('book'))
     gross_total = mat_total + learn_total + tools_cost + books_cost
     return dict(
@@ -1306,6 +1879,31 @@ def plan_gathering(cat, book, watchlist, slug, faction, start=1, target=CAP):
                 faction=faction, ranks=ranks, bands=bands_out, tools=tools)
 
 
+_Route = namedtuple('_Route', 'result ops prices rod')
+
+
+def _fits_budget(route, limit):
+    # Missing stock is only partially priced. Never count the missing units as free.
+    t = route['totals']
+    return (t['gross'] <= limit and not t['shortages']
+            and not any(tool['short'] for tool in route['tools'])
+            and not any(r['book'] and r['book']['source'] == '待查' for r in route['ranks']))
+
+
+def _budget_prefix(route, start, target, limit, price):
+    """Reprice prefixes of a fixed route, including partial segments and rank purchases."""
+    lo, hi = start, target
+    best = []
+    while hi - lo > 1:
+        end = (lo + hi) // 2
+        prefix = [(kind, a, min(b, end), sid, rt) for kind, a, b, sid, rt in route.ops if a < end]
+        if _fits_budget(price(prefix, end, route.prices, route.rod), limit):
+            lo, best = end, prefix
+        else:
+            hi = end
+    return lo, best, route.prices, route.rod
+
+
 def plan_profession(cat, book, market_offers, watchlist, slug, opts=None, include_alts=True):
     if slug not in PROF_BY_SLUG:
         raise ValueError('未知专业')
@@ -1336,6 +1934,7 @@ def plan_profession(cat, book, market_offers, watchlist, slug, opts=None, includ
     spec = int(o.get('spec', 0) or 0)
     allow_exotic = bool(int(o.get('allowExotic', 0) or 0))
     route_mode = 'guide' if str(o.get('routeMode', 'optimal')) == 'guide' else 'optimal'
+    limit = max(0, int(o.get('maxGross') or 0))  # copper, 0 = unrestricted
     fee = float(o.get('fee', 5))
 
     offers = _mat_offers_for(cat, slug, faction, market_offers)
@@ -1356,31 +1955,22 @@ def plan_profession(cat, book, market_offers, watchlist, slug, opts=None, includ
     # Initial depth-smoothed material unit prices; refine via up to 3 depth-feedback passes.
     all_mats = {mi for r in all_recs for mi, _ in r['mats']}
     unit_prices = {mi: _unit_mat_price(mi, book, offers, 20) for mi in all_mats}
-    unit_prices = {k: v for k, v in unit_prices.items() if v is not None}
+    initial_prices = {k: v for k, v in unit_prices.items() if v is not None}
     rec_est = {r['spell']: _unit_recovery_est(cat, r, book, offers, mode, fee) for r in all_recs}
 
-    # Pre-check static reference guide baseline on the same snapshot.
-    g_ops, g_url = _guide_ops(cat, slug, start, target)
-    baseline = None
-    if g_ops:
-        b_mat = _materialize_route(cat, slug, g_ops, eligible, learn_map, unit_prices, rec_est,
-                                   book, offers, faction, start, target, mode, reserve,
-                                   overtime, fee, include_alts=False)
-        baseline = dict(totals=b_mat['totals'], sourceUrl=g_url,
-                        steps=b_mat['steps'] if route_mode == 'guide' else None,
-                        full=b_mat if route_mode == 'guide' else None)
+    def price(ops, end, prices, rod, alts=False):
+        return _materialize_route(cat, slug, ops, eligible, learn_map, prices, rec_est,
+                                  book, offers, faction, start, end, mode, reserve,
+                                  overtime, fee, init_rod=rod, include_alts=alts)
 
-    if route_mode == 'guide' and baseline and baseline['full']:
-        chosen = baseline['full']
-        init_rod = 0
-    else:
-        ops, init_rod = [], 0
+    def solve(weight):
+        # Weight only the search objective. Always value actual proceeds in the selected mode.
+        objective = rec_est if weight == 1 else {sid: value * weight for sid, value in rec_est.items()}
+        unit_prices = initial_prices.copy()
         for _ in range(4):
-            ops, init_rod = _run_dp(cat, slug, eligible, learn_map, unit_prices, rec_est,
+            ops, init_rod = _run_dp(cat, slug, eligible, learn_map, unit_prices, objective,
                                     start, target, max_color, overtime, reserve)
-            trial = _materialize_route(cat, slug, ops, eligible, learn_map, unit_prices, rec_est,
-                                       book, offers, faction, start, target, mode, reserve,
-                                       overtime, fee, init_rod=init_rod, include_alts=False)
+            trial = price(ops, target, unit_prices, init_rod)
             changed = False
             for mi, need_q in trial['totalRawNeed'].items():
                 if need_q <= 0:
@@ -1402,13 +1992,45 @@ def plan_profession(cat, book, market_offers, watchlist, slug, opts=None, includ
                         changed = True
             if not changed:
                 break
-        chosen = _materialize_route(cat, slug, ops, eligible, learn_map, unit_prices, rec_est,
-                                    book, offers, faction, start, target, mode, reserve,
-                                    overtime, fee, init_rod=init_rod, include_alts=include_alts)
+        return _Route(trial, ops, unit_prices, init_rod)
+
+    g_ops, g_url = _guide_ops(cat, slug, start, target)
+    baseline = price(g_ops, target, initial_prices, 0) if g_ops else None
+    use_guide = route_mode == 'guide' and baseline is not None
+    plan = _Route(baseline, g_ops, initial_prices, 0) if use_guide else solve(1)
+    adjusted = bool(limit and not _fits_budget(plan.result, limit))
+    requested = target
+    candidates = [plan]
+    if adjusted and not use_guide and mode != 'gross':
+        # Try low capital first, then sample intermediate tradeoffs for lower net cost.
+        cheap = solve(0)
+        if _fits_budget(cheap.result, limit):
+            plan = cheap
+            low, high = 0.0, 1.0
+            for _ in range(4):
+                weight = (low + high) / 2
+                candidate = solve(weight)
+                if _fits_budget(candidate.result, limit):
+                    low = weight
+                    if candidate.result['totals']['net'] < plan.result['totals']['net']:
+                        plan = candidate
+                else:
+                    high = weight
+        else:
+            candidates.append(cheap)
+
+    full, ops, prices, init_rod = plan
+    if adjusted and not _fits_budget(full, limit):
+        prefixes = (_budget_prefix(c, start, requested, limit, price) for c in candidates)
+        target, ops, prices, init_rod = max(prefixes, key=lambda p: p[0])
+    if target == requested and (use_guide or not include_alts):
+        chosen = full
+    else:
+        chosen = price(ops, target, prices, init_rod, include_alts and not use_guide)
 
     chosen.pop('totalRawNeed', None)
     compare = None
-    if baseline and baseline['totals']['gapPoints'] == 0 and chosen['totals']['gapPoints'] == 0:
+    if target == requested and baseline and baseline['totals']['gapPoints'] == 0 and chosen['totals']['gapPoints'] == 0:
         b_net = baseline['totals']['net']
         c_net = chosen['totals']['net']
         save = b_net - c_net
@@ -1421,6 +2043,7 @@ def plan_profession(cat, book, market_offers, watchlist, slug, opts=None, includ
     out = dict(
         available=True, slug=slug, name=meta[1], category=meta[2],
         start=start, target=target, faction=faction, mode=mode, sources=sources,
+        requestedTarget=requested, maxGross=limit, budgetAdjusted=adjusted,
         reserve=reserve, maxColor=max_color, overtime=overtime, spec=spec,
         allowExotic=allow_exotic, routeMode=route_mode, hasGuide=bool(g_ops),
         initRod=init_rod, initRodName=(cat.item_name(RODS[init_rod - 1][3], book) if init_rod > 0 else ''),
@@ -1465,6 +2088,7 @@ def overview(cat, book, market_offers, watchlist, opts=None):
             t = p['totals']
             cards.append(dict(
                 slug=slug, name=name, category=category,
+                target=p['target'],
                 net=t['net'], gross=t['gross'], recovery=t['recovery'],
                 crafts=t['crafts'], shortages=t['shortages'], gapPoints=t['gapPoints'],
                 save=(p['compare']['save'] if p.get('compare') else None),

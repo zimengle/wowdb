@@ -1,12 +1,31 @@
 'use strict';
 
 let lvlSlug = '', lvlTab = 'guide', lvlSort = 'group', lvlTok = 0;
-let lvlOv = null, lvlData = null, lvlLastKey = '';
-let lvlOpt = stored('lvlOpt', {
+let lvlOv = null, lvlData = null, lvlLastKey = '', lvlOvKey = '', lvlDataKey = '';
+const LVL_DEFAULTS = {
   start: 1, target: 300, mode: 'net_vendor', sources: 'ah',
   reserve: 'safe', maxColor: 'green', overtime: 0, spec: 0,
-  allowExotic: 0, routeMode: 'optimal', faction: '',
-});
+  allowExotic: 0, routeMode: 'optimal', faction: '', maxGross: 0,
+};
+let lvlOpt = { ...LVL_DEFAULTS, ...stored('lvlOpt', {}) };
+function syncLevelingPrefs(srv, changed, replace, rerender = true) {
+  let optChanged = false;
+  if (replace && !('lvlOpt' in srv)) {
+    lvlOpt = { ...LVL_DEFAULTS };
+    optChanged = true;
+  } else if (changed.has('lvlOpt') && srv.lvlOpt && typeof srv.lvlOpt === 'object') {
+    const next = { ...LVL_DEFAULTS, ...srv.lvlOpt };
+    if (JSON.stringify(next) !== JSON.stringify(lvlOpt)) optChanged = true;
+    lvlOpt = next;
+  }
+  if (optChanged) {
+    lvlOv = null; lvlOvKey = '';
+    lvlData = null; lvlDataKey = '';
+    if (rerender && page === 'level') renderLeveling();
+  } else if (rerender && page === 'level' && lvlSlug && lvlData) {
+    drawLvlDetail();
+  }
+}
 
 const lvlFaction = () => lvlOpt.faction || (snap?.faction === 'Horde' ? 'H' : 'A');
 const lvlProgKey = slug => `lvlProg:${snap?.key || ''}:${slug}`;
@@ -19,11 +38,29 @@ const npcPlain = n => n.name + (n.zone ? `(${n.zone}${n.coord ? ' ' + n.coord : 
 const netCash = n => n < 0 ? `<span class="up">倒赚 ${cash(-n)}</span>` : cash(n);
 const netPlain = n => n < 0 ? `倒赚 ${exact(-n)}` : exact(n);
 
+function lvlBudgetField() {
+  return `<label title="材料、图纸、工具和进阶书合计，不抵扣产出回款。留空或填 0 不限。">投入上限（金）
+    <input id="lvlBudget" type="number" min="0" step="0.0001" max="1000000" placeholder="不限" value="${lvlOpt.maxGross ? gold(lvlOpt.maxGross) : ''}"></label>`;
+}
+
+const lvlUpgradeNote = () => note('当前服务尚未支持投入上限。请重启金脉服务并刷新页面，或清空上限后重算。');
+
+function lvlItemLink(it, label, cls = '') {
+  const id = it.outputId ?? it.id;
+  if (!id) {
+    const hint = [it.name, it.learn?.label, ...it.mats.map(m => `${m.name} × ${m.perCraft}`)].join('\n');
+    return `<button class="plain lvl-link" data-lspell="${it.spell}" title="${esc(hint)}">${icon('craft')}${esc(label)}</button>`;
+  }
+  const spell = it.spell ? ` data-tt-spell="${it.spell}"` : '';
+  return `<button class="lvl-link ${cls || 'plain'}" data-db-jump="${id}" data-tt-item="${id}"${spell}>
+    ${pic({ id, icon: it.icon || items[id]?.icon, quality: it.quality }, { mini: true, spell: it.spell })}<span>${esc(label)}</span></button>`;
+}
+
 function lvlParams(extra = {}) {
   return {
     ...args(),
     faction: lvlFaction(),
-    start: lvlOpt.start, target: lvlOpt.target,
+    start: lvlOpt.start, target: lvlOpt.target, maxGross: lvlOpt.maxGross,
     mode: lvlOpt.mode, sources: lvlOpt.sources,
     reserve: lvlOpt.reserve, maxColor: lvlOpt.maxColor,
     overtime: lvlOpt.overtime, spec: lvlOpt.spec,
@@ -32,25 +69,54 @@ function lvlParams(extra = {}) {
   };
 }
 
+const lvlOvCacheKey = () => snap ? `${snap.key}:${snap.observedAt}:${lvlFaction()}:${lvlOpt.start}:${lvlOpt.target}:${lvlOpt.maxGross}:${lvlOpt.mode}:${lvlOpt.sources}:${lvlOpt.reserve}:${lvlOpt.maxColor}:${lvlOpt.overtime}:${lvlOpt.allowExotic}:${cfg.fee ?? 5}` : '';
+const lvlDetailCacheKey = () => snap ? `${lvlOvCacheKey()}:${lvlSlug}:${lvlOpt.spec}:${lvlOpt.routeMode}` : '';
+
+function openLvlDetail(slug) {
+  if (window.hideWowTooltip) hideWowTooltip();
+  lvlSlug = slug;
+  lvlOpt.spec = 0;
+  lvlTab = 'guide';
+  syncHash('push');
+  if (lvlData && lvlData.slug === lvlSlug && lvlDataKey === lvlDetailCacheKey()) { ++lvlTok; drawLvlDetail(); }
+  else loadLvlDetail();
+}
+
+function exitLvlDetail() {
+  if (window.hideWowTooltip) hideWowTooltip();
+  lvlSlug = '';
+  lvlTab = 'guide';
+  syncHash('push');
+  if (lvlOv && lvlOvKey === lvlOvCacheKey()) { ++lvlTok; drawLvlOverview(); }
+  else loadLvlOverview();
+}
+
 function renderLeveling() {
   if (!snap) { $('leveling').innerHTML = empty('等待快照加载…'); return; }
   const curKey = snap.key + ':' + snap.observedAt;
   if (lvlLastKey !== curKey) {
     lvlLastKey = curKey;
-    lvlOv = null;
-    lvlData = null;
+    lvlOv = null; lvlOvKey = '';
+    lvlData = null; lvlDataKey = '';
   }
-  if (lvlSlug) loadLvlDetail();
-  else loadLvlOverview();
+  if (lvlSlug) {
+    if (lvlData && lvlData.slug === lvlSlug && lvlDataKey === lvlDetailCacheKey()) { ++lvlTok; drawLvlDetail(); }
+    else loadLvlDetail();
+  } else {
+    if (lvlOv && lvlOvKey === lvlOvCacheKey()) { ++lvlTok; drawLvlOverview(); }
+    else loadLvlOverview();
+  }
 }
 
 async function loadLvlOverview() {
   const tok = ++lvlTok;
+  const reqKey = lvlOvCacheKey();
   $('leveling').innerHTML = empty('正在结合当前拍卖行行情计算全专业 13 项冲点方案…');
   try {
     const res = await api('leveling-overview', lvlParams());
     if (tok !== lvlTok || page !== 'level' || lvlSlug) return;
     lvlOv = res;
+    lvlOvKey = reqKey;
     drawLvlOverview();
   } catch (e) {
     if (tok === lvlTok) $('leveling').innerHTML = empty('加载失败：' + esc(e.message));
@@ -67,6 +133,7 @@ function drawLvlOverview() {
   const bar = `<div class="box lvl-bar">
     <label>起始<input id="loStart" type="number" min="1" max="299" value="${lvlOpt.start}"></label>
     <label>目标<input id="loTarget" type="number" min="2" max="300" value="${lvlOpt.target}"></label>
+    ${lvlBudgetField()}
     <label>计价模式<select id="loMode">
       ${opt('net_vendor', '净花费（含卖店回血）', lvlOpt.mode === 'net_vendor')}
       ${opt('net_ah', '净花费（含拍卖回血）', lvlOpt.mode === 'net_ah')}
@@ -106,20 +173,23 @@ function drawLvlOverview() {
       c.save < 0 ? `<span class="amber">含高价回退</span>` : '';
     const warn = (c.shortages ? `<span class="down">缺货 ${c.shortages}</span>` : '') +
       (c.gapPoints ? `<span class="amber">缺口 ${c.gapPoints} 点</span>` : '');
+    const partial = c.target < ov.target;
     return `<button class="lvl-card" data-lvl="${c.slug}">
       <div class="lvl-top"><b>${esc(c.name)}</b>${catTag}</div>
-      <strong>${netCash(c.net)}</strong>
-      <div class="lvl-meta"><span>启动 ${cash(c.gross)}</span><span>${c.steps} 步 · ${c.crafts} 次</span>${saveTag}${warn}</div>
+      <strong>${partial ? (c.target > ov.start ? `本次 ${ov.start} → ${c.target}` : '暂无法起步') : netCash(c.net)}</strong>
+      <div class="lvl-meta"><span>启动 ${cash(c.gross)}</span>${partial ? `<span>净 ${netCash(c.net)}</span>` : ''}<span>${c.steps} 步 · ${c.crafts} 次</span>${saveTag}${warn}</div>
     </button>`;
   };
 
   let body = '';
+  const partial = ov.items.filter(x => x.target < ov.target);
+  const visible = ov.items.filter(x => x.target == null || x.target === ov.target);
   if (lvlSort === 'cheap') {
-    const craft = ov.items.filter(x => x.category !== 'gather').sort((a, b) => a.net - b.net);
-    const gather = ov.items.filter(x => x.category === 'gather');
-    body = `<div class="lvl-grp">按净花费从低到高（${ov.start} → ${ov.target} · ${fac === 'H' ? '部落' : '联盟'}）</div>
-      <div class="lvl-grid">${craft.map(cardHtml).join('')}</div>
-      <div class="lvl-grp">采集与钓鱼分段</div>
+    const craft = visible.filter(x => x.category !== 'gather').sort((a, b) => a.net - b.net);
+    const gather = visible.filter(x => x.category === 'gather');
+    if (craft.length) body = `<div class="lvl-grp">按净花费从低到高（${ov.start} → ${ov.target} · ${fac === 'H' ? '部落' : '联盟'}）</div>
+      <div class="lvl-grid">${craft.map(cardHtml).join('')}</div>`;
+    body += `<div class="lvl-grp">采集与钓鱼分段</div>
       <div class="lvl-grid">${gather.map(cardHtml).join('')}</div>`;
   } else {
     const groups = [
@@ -127,26 +197,34 @@ function drawLvlOverview() {
       ['采集与双修专业', x => x.category === 'both' || x.category === 'gather'],
       ['辅助与职业专属', x => x.category === 'aux'],
     ];
-    body = groups.map(([title, fn]) =>
-      `<div class="lvl-grp">${title}</div><div class="lvl-grid">${ov.items.filter(fn).map(cardHtml).join('')}</div>`
+    body = groups.filter(([, fn]) => visible.some(fn)).map(([title, fn]) =>
+      `<div class="lvl-grp">${title}</div><div class="lvl-grid">${visible.filter(fn).map(cardHtml).join('')}</div>`
     ).join('');
   }
-  const tip = note('路线由动态规划结合当前快照的真实拍卖行深度实时求解，自动扣减前期自制半成品复用并对比静态参考攻略。点击任意专业查看详细攻略、进阶训练师/图纸、备选方案与可勾选采购清单。');
-  $('leveling').innerHTML = bar + tip + body;
+  const tip = lvlOpt.maxGross
+    ? note(`每个制造专业的启动资金上限为 ${exact(lvlOpt.maxGross)}，含材料、图纸、工具和进阶书，不抵扣产出回款。纯采集专业不受限制。`)
+    : note('路线由动态规划结合当前快照的真实拍卖行深度实时求解，自动扣减前期自制半成品复用并对比静态参考攻略。点击任意专业查看详细攻略、进阶训练师/图纸、备选方案与可勾选采购清单。');
+  if (partial.length) body += `<details class="lvl-partial"><summary>预算或库存不足以冲到 ${ov.target} 点，查看分段方案（${partial.length}）</summary>
+    <div class="lvl-grid">${partial.map(cardHtml).join('')}</div></details>`;
+  const oldServer = lvlOpt.maxGross && ov.items.some(x => x.category !== 'gather' && x.target == null);
+  $('leveling').innerHTML = bar + (oldServer ? lvlUpgradeNote() : tip + body);
 
   const readBar = () => {
+    if (!$('lvlBudget').reportValidity()) return false;
     const s = Math.max(1, Math.min(299, +$('loStart').value || 1));
     const t = Math.max(s + 1, Math.min(300, +$('loTarget').value || 300));
     Object.assign(lvlOpt, {
       start: s, target: t, mode: $('loMode').value, sources: $('loSources').value,
-      reserve: $('loReserve').value, faction: $('loFac').value,
+      reserve: $('loReserve').value, faction: $('loFac').value, maxGross: Math.round(+$('lvlBudget').value * 10000),
     });
     saveLvlOpt();
+    return true;
   };
-  $('loGo').onclick = () => { readBar(); loadLvlOverview(); };
-  $('loSort').onclick = () => { lvlSort = lvlSort === 'group' ? 'cheap' : 'group'; drawLvlOverview(); };
+  $('loGo').onclick = () => { if (readBar()) loadLvlOverview(); };
+  $('lvlBudget').onkeydown = e => { if (e.key === 'Enter') $('loGo').click(); };
+  $('loSort').onclick = () => { lvlSort = lvlSort === 'group' ? 'cheap' : 'group'; syncHash('replace'); drawLvlOverview(); };
   $('leveling').querySelectorAll('[data-lvl]').forEach(btn => {
-    btn.onclick = () => { readBar(); lvlSlug = btn.dataset.lvl; lvlOpt.spec = 0; lvlTab = 'guide'; loadLvlDetail(); };
+    btn.onclick = () => { if (readBar()) openLvlDetail(btn.dataset.lvl); };
   });
 }
 
@@ -186,54 +264,39 @@ function lvlGuideMarkdown(d) {
 }
 
 function lvlAuctionatorString(d) {
-  // Matches Auctionator.Search.ReconstituteAdvancedSearch (14 ';'-separated fields; 14th is quantity).
   const prog = getLvlProg(d.slug);
-  const all = new Map(), rem = new Map();
-  const add = (map, nm, qty) => {
-    if (!nm || !(qty > 0)) return;
-    const clean = String(nm).replace(/[\^;"\r\n]/g, ' ').trim();
-    if (!clean) return;
-    map.set(clean, (map.get(clean) || 0) + qty);
+  const all = [], rem = [];
+  const add = (done, name, qty) => {
+    if (!name || !(qty > 0)) return;
+    all.push({ name, qty });
+    if (!done) rem.push({ name, qty });
   };
-  for (const s of d.shopping || []) if (s.ah > 0) {
-    add(all, s.name, s.ah);
-    if (!prog.items['m:' + s.id]) add(rem, s.name, s.ah);
-  }
-  for (const t of d.tools || []) if (t.ah > 0) {
-    add(all, t.name, 1);
-    if (!prog.items['t:' + t.id]) add(rem, t.name, 1);
-  }
-  for (const r of d.recipesToLearn || []) if (r.tier === 'ah' && r.itemName) {
-    add(all, r.itemName, 1);
-    if (!prog.items['r:' + r.spell]) add(rem, r.itemName, 1);
-  }
-  for (const r of d.ranks || []) if (r.book && r.book.source === '拍卖行' && r.book.name) {
-    add(all, r.book.name, 1);
-    if (!prog.items['b:' + r.book.id]) add(rem, r.book.name, 1);
-  }
-  const chosen = rem.size ? rem : all;
-  const terms = [...chosen.entries()].map(([nm, q]) =>
-    [`"${nm}"`, '', '', '', '', '', '', '', '', '', '', '#', '', String(q)].join(';')
-  );
-  return {
-    text: `金脉-${d.name}${d.start}-${d.target}^` + terms.join('^'),
-    count: terms.length,
-    partial: rem.size > 0 && rem.size < all.size,
-  };
+  for (const s of d.shopping || []) if (s.ah > 0) add(prog.items['m:' + s.id], s.name, s.ah);
+  for (const t of d.tools || []) if (t.ah > 0) add(prog.items['t:' + t.id], t.name, 1);
+  for (const r of d.recipesToLearn || []) if (r.tier === 'ah' && r.itemName) add(prog.items['r:' + r.spell], r.itemName, 1);
+  for (const r of d.ranks || []) if (r.book && r.book.source === '拍卖行' && r.book.name) add(prog.items['b:' + r.book.id], r.book.name, 1);
+  const title = `金脉-${d.name}${d.start}-${d.target}`;
+  const outAll = auctionatorString(title, all);
+  const outRem = auctionatorString(title, rem);
+  const chosen = outRem.count ? outRem : outAll;
+  return { ...chosen, partial: outRem.count > 0 && outRem.count < outAll.count };
 }
 
 
 async function loadLvlDetail() {
   const tok = ++lvlTok;
+  const reqSlug = lvlSlug;
+  const reqKey = lvlDetailCacheKey();
   $('leveling').innerHTML = empty('正在求解最优冲点路线…');
   try {
-    const res = await api('leveling', lvlParams({ slug: lvlSlug }));
-    if (tok !== lvlTok || page !== 'level') return;
+    const res = await api('leveling', lvlParams({ slug: reqSlug }));
+    if (tok !== lvlTok || page !== 'level' || lvlSlug !== reqSlug) return;
     lvlData = res;
+    lvlDataKey = reqKey;
     drawLvlDetail();
   } catch (e) {
-    if (tok === lvlTok) $('leveling').innerHTML = empty('加载失败：' + esc(e.message) + '<br><button id="lvlBack">返回总览</button>');
-    if ($('lvlBack')) $('lvlBack').onclick = () => { lvlSlug = ''; loadLvlOverview(); };
+    if (tok === lvlTok && page === 'level' && lvlSlug === reqSlug) $('leveling').innerHTML = empty('加载失败：' + esc(e.message) + '<br><button id="lvlBack">返回总览</button>');
+    if ($('lvlBack')) $('lvlBack').onclick = exitLvlDetail;
   }
 }
 
@@ -310,7 +373,7 @@ function drawLvlDetail() {
       ${d.cookingSteps?.length ? `<div class="lvl-grp">钓鱼 + 烹饪联动配方</div>${renderCookingSynergy(d.cookingSteps)}` : ''}
     </div></div>`;
     $('leveling').innerHTML = bar + main;
-    $('lvlBack').onclick = () => { lvlSlug = ''; lvlOv ? drawLvlOverview() : loadLvlOverview(); };
+    $('lvlBack').onclick = exitLvlDetail;
     $('ldGo').onclick = () => {
       lvlOpt.start = Math.max(1, Math.min(299, +$('ldStart').value || 1));
       lvlOpt.target = Math.max(lvlOpt.start + 1, Math.min(300, +$('ldTarget').value || 300));
@@ -335,7 +398,8 @@ function drawLvlDetail() {
   const bar = `<div class="box lvl-bar">
     <button id="lvlBack">${icon('back')}总览</button>
     <label>起始<input id="ldStart" type="number" min="1" max="299" value="${d.start}"></label>
-    <label>目标<input id="ldTarget" type="number" min="2" max="300" value="${d.target}"></label>
+    <label>目标<input id="ldTarget" type="number" min="2" max="300" value="${d.requestedTarget ?? d.target}"></label>
+    ${lvlBudgetField()}
     <label>计价<select id="ldMode">
       ${opt('net_vendor', '净花费(卖店)', d.mode === 'net_vendor')}
       ${opt('net_ah', '净花费(拍卖)', d.mode === 'net_ah')}
@@ -361,11 +425,20 @@ function drawLvlDetail() {
     <div class="lvl-end"><button id="ldGo" class="gold">重算</button></div>
   </div>`;
 
+  const oldServer = lvlOpt.maxGross && d.maxGross == null;
+  const noPlan = oldServer || d.target === d.start;
+  let budgetNote = oldServer ? lvlUpgradeNote() : '';
+  if (d.maxGross) {
+    const status = d.target === d.start ? '当前预算或库存不足以提升 1 点，请提高上限或调整配方来源。'
+      : d.target < d.requestedTarget ? `受预算或库存限制，本次先冲到 ${d.target} 点，采购清单仅覆盖本段。原目标仍为 ${d.requestedTarget} 点。`
+      : d.budgetAdjusted ? '已调整配方以降低启动资金。' : '';
+    budgetNote = `<div class="lvl-budget-note">${note(`投入上限 ${exact(d.maxGross)}，预计剩余 ${exact(d.maxGross - t.gross)}（不计回款）。${status}`)}</div>`;
+  }
   const cmpSub = d.compare
     ? (d.routeMode === 'optimal'
       ? (d.compare.save >= 0 ? `<small class="up">比常规攻略省 ${exact(d.compare.save)}（${count(d.compare.savePct)}%）</small>` : `<small>参考攻略 ${netPlain(d.compare.guideNet)}</small>`)
       : `<small>动态最优为参考，可切回对比</small>`)
-    : '<small>无静态对照攻略</small>';
+    : d.target < d.requestedTarget ? '<small>仅计算本次冲点区间</small>' : '<small>无静态对照攻略</small>';
   const kpis = `<div class="lvl-kpis">
     <div class="lvl-kpi"><small>${esc(d.name)} · 预计净花费（${fac}）</small><strong>${netCash(t.net)}</strong>${cmpSub}</div>
     <div class="lvl-kpi"><small>总启动资金（含图纸/工具/书）</small><strong>${cash(t.gross)}</strong><small>材料 ${exact(t.materials)}${t.learn ? ' · 图纸 ' + exact(t.learn) : ''}${t.tools ? ' · 工具 ' + exact(t.tools) : ''}${t.books ? ' · 书 ' + exact(t.books) : ''}</small></div>
@@ -420,7 +493,7 @@ function drawLvlDetail() {
         st.tools?.length ? '工具：' + st.tools.map(esc).join('、') : '',
         st.kind === 'craft' ? `黄 ${st.yellow} / 绿 ${st.green} / 灰 ${st.grey}` : '',
       ].filter(Boolean).map(x => `<span>${x}</span>`).join('');
-      const mats = st.mats.map(m => `<span class="lvl-chip ${m.reuse ? 'reuse' : ''}">${esc(m.name)} × ${m.need}${m.reuse ? `（复用 ${m.reuse}）` : ''}</span>`).join('');
+      const mats = st.mats.map(m => lvlItemLink(m, `${m.name} × ${m.need}${m.reuse ? `（复用 ${m.reuse}）` : ''}`, m.reuse ? 'lvl-chip reuse' : 'lvl-chip')).join('');
       const alts = st.alts?.length ? `<details><summary>备选配方（Plan B · ${st.alts.length}）</summary>${st.alts.map(a =>
         line(`<span class="dc ${a.colorStart}"></span> ${esc(a.name)} × ${a.crafts} · ${esc(a.learnLabel)}`, `估净 ${netPlain(a.estNet)}`)
       ).join('')}</details>` : '';
@@ -429,7 +502,7 @@ function drawLvlDetail() {
           <div class="lvl-sh-l">
             <input type="checkbox" class="lvl-chk" data-lstep="${esc(k)}" ${isDone ? 'checked' : ''} aria-label="标记步骤完成">
             <div>
-              <div class="lvl-sname"><span class="lvl-range">${rangeLbl}</span>${esc(st.name)}${badges}</div>
+              <div class="lvl-sname"><span class="lvl-range">${rangeLbl}</span>${lvlItemLink(st, st.name)}${badges}</div>
               <div class="lvl-smeta">${meta}</div>
             </div>
           </div>
@@ -446,7 +519,7 @@ function drawLvlDetail() {
       (d.recipesToLearn.length ? `<div class="tablewrap"><table><thead><tr><th>节点</th><th>配方 / 图纸</th><th>获取方式</th><th>费用</th><th>NPC / 备注</th></tr></thead><tbody>
         ${d.recipesToLearn.map(r => `<tr>
           <td class="num">${r.at}</td>
-          <td>${esc(r.itemName || r.name)}${r.itemName && r.itemName !== r.name ? '<br><small class="muted">' + esc(r.name) + '</small>' : ''}</td>
+          <td><span class="inline-item">${r.itemId ? miniPic(r.itemId, { spell: r.spell }) : ''}<span>${esc(r.itemName || r.name)}${r.itemName && r.itemName !== r.name ? '<br><small class="muted">' + esc(r.name) + '</small>' : ''}</span></span></td>
           <td>${esc(r.label)}</td>
           <td class="num">${r.cost ? cash(r.cost) : '—'}</td>
           <td style="text-align:left;white-space:normal">${[...r.npcs.slice(0, 2).map(npcText), r.detail ? esc(r.detail) : ''].filter(Boolean).join(' · ') || '—'}</td>
@@ -456,7 +529,7 @@ function drawLvlDetail() {
     const howLbl = { vendor: '卖店', ah: '拍卖行', mix: '拍卖+卖店', none: '无回收' };
     leftHtml = d.outputs.length ? `<div class="tablewrap"><table><thead><tr><th>成品</th><th>总产出</th><th>复用</th><th>剩余</th><th>处置</th><th>预计回血</th></tr></thead><tbody>
       ${d.outputs.map(o => `<tr>
-        <td><button class="plain" data-item="${o.id}">${esc(o.name)}</button></td>
+        <td><span class="inline-item">${miniPic(o.id)}<button class="plain" data-item="${o.id}">${esc(o.name)}</button></span></td>
         <td class="num">${count(o.produced)}</td>
         <td class="num">${o.reused ? count(o.reused) : '—'}</td>
         <td class="num">${count(o.leftover)}</td>
@@ -473,12 +546,13 @@ function drawLvlDetail() {
     const done = !!prog.items[key];
     return `<div class="lvl-srow ${done ? 'done' : ''}">
       <input type="checkbox" class="lvl-chk" data-litem="${esc(key)}" ${done ? 'checked' : ''} aria-label="标记已采购">
+      ${iid ? miniPic(iid) : ''}
       <div class="sr-mid">${iid && !offAh ? `<button class="plain" data-item="${iid}">${esc(name)}</button>` : `<b>${esc(name)}</b>`}${warn ? ' ' + badge(warn, '#ef9c8e') : ''}<small>${desc}</small></div>
       <div class="sr-r">${cost ? exact(cost) : '—'}</div>
     </div>`;
   };
   let side = `<div class="split"><h2>准备与采购清单</h2><button id="lvlReset" class="plain">重置勾选</button></div>
-    <p class="muted" style="margin-top:6px">已按真实拍卖深度合并去重，前期自制半成品已自动扣减。勾选状态自动保存在本机浏览器。</p>`;
+    <p class="muted" style="margin-top:6px">已按真实拍卖深度合并去重，前期自制半成品已自动扣减。勾选状态自动保存在本机 SQLite，跨设备自动同步。</p>`;
   if (d.tools.length) {
     side += `<div class="lvl-sec"><span>前置工具</span><span>${exact(t.tools)}</span></div>` +
       d.tools.map(x => srow('t:' + x.id, x.name, x.id, !x.ah, x.npc ? 'NPC 购买' + (x.npcs[0] ? ' · ' + npcText(x.npcs[0]) : '') : (x.ah ? '拍卖行 × 1' : '缺货'), x.cost, x.short ? '缺货' : '')).join('');
@@ -506,7 +580,7 @@ function drawLvlDetail() {
       <button id="lvlCopyAuc">${icon('copy')}复制 Auctionator 导入清单</button>
     </div>`;
 
-  $('leveling').innerHTML = bar + kpis + `<div class="board">
+  $('leveling').innerHTML = bar + budgetNote + (noPlan ? '' : kpis + `<div class="board">
     <section class="box left">
       <div class="lvl-head"><h2 style="font-size:17px">${esc(d.name)}（${d.start} → ${d.target}）</h2>
         <div class="pills">${subTabs.map(([k, lbl]) => `<button class="pill ${lvlTab === k ? 'active' : ''}" data-ltab="${k}">${lbl}</button>`).join('')}</div>
@@ -514,21 +588,31 @@ function drawLvlDetail() {
       <div class="lvl-body">${leftHtml}</div>
     </section>
     <aside class="box lvl-side">${side}</aside>
-  </div>`;
+  </div>`);
 
-  $('lvlBack').onclick = () => { lvlSlug = ''; lvlOv ? drawLvlOverview() : loadLvlOverview(); };
+  $('lvlBack').onclick = exitLvlDetail;
+  $('lvlBudget').onkeydown = e => { if (e.key === 'Enter') $('ldGo').click(); };
   $('ldGo').onclick = () => {
+    if (!$('lvlBudget').reportValidity()) return;
     const s = Math.max(1, Math.min(299, +$('ldStart').value || 1));
     const tg = Math.max(s + 1, Math.min(300, +$('ldTarget').value || 300));
     Object.assign(lvlOpt, {
       start: s, target: tg, mode: $('ldMode').value, sources: $('ldSrc').value,
+      maxGross: Math.round(+$('lvlBudget').value * 10000),
       reserve: $('ldRes').value, maxColor: $('ldCol').value, overtime: +$('ldOt').value || 0,
       spec: $('ldSpec') ? +$('ldSpec').value : 0,
       routeMode: $('ldRm') ? $('ldRm').value : 'optimal',
     });
     saveLvlOpt(); loadLvlDetail();
   };
-  $('leveling').querySelectorAll('[data-ltab]').forEach(b => b.onclick = () => { lvlTab = b.dataset.ltab; drawLvlDetail(); });
+  if (noPlan) return;
+  $('leveling').querySelectorAll('[data-lspell]').forEach(b => b.onclick = () => openDbEntity('spell', b.dataset.lspell));
+  $('leveling').querySelectorAll('[data-ltab]').forEach(b => b.onclick = () => {
+    if (lvlTab === b.dataset.ltab) return;
+    lvlTab = b.dataset.ltab;
+    syncHash('push');
+    drawLvlDetail();
+  });
   $('leveling').querySelectorAll('[data-lstep]').forEach(el => el.onchange = () => {
     const p = getLvlProg(d.slug);
     if (el.checked) p.steps[el.dataset.lstep] = 1; else delete p.steps[el.dataset.lstep];
@@ -540,14 +624,10 @@ function drawLvlDetail() {
     saveLvlProg(d.slug, p); drawLvlDetail();
   });
   $('lvlReset').onclick = () => { if (confirm('清除本专业的勾选进度？')) { saveLvlProg(d.slug, { steps: {}, items: {} }); drawLvlDetail(); } };
-  const copyText = async (txt, msg) => {
-    try { await navigator.clipboard.writeText(txt); toast(msg); }
-    catch { dialog('复制内容', '<pre style="white-space:pre-wrap">' + esc(txt) + '</pre>'); }
-  };
-  $('lvlCopyGuide').onclick = () => copyText(lvlGuideMarkdown(d), '已复制完整冲点攻略与清单');
+  $('lvlCopyGuide').onclick = () => copyText(lvlGuideMarkdown(d), '已复制完整冲点攻略与清单', '冲点攻略');
   $('lvlCopyAuc').onclick = () => {
     const out = lvlAuctionatorString(d);
     if (!out.count) { toast('当前没有需要在拍卖行采购的物品'); return; }
-    copyText(out.text, `已复制 ${out.count} 项${out.partial ? '未勾选的 ' : ''}Auctionator 导入清单（含数量）`);
+    copyText(out.text, `已复制 ${out.count} 项${out.partial ? '未勾选的 ' : ''}Auctionator 导入清单（含数量）`, 'Auctionator 导入清单');
   };
 }

@@ -1,0 +1,262 @@
+/* WoW Infinite Encyclopedia styles matching Goldvein obsidian-gold theme */
+nav{gap:clamp(8px,1.45vw,26px)}
+.db-top{padding:18px 20px;margin-bottom:18px;display:flex;flex-direction:column;gap:14px}
+.db-search-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.db-omni{flex:1;min-width:240px;max-width:none;height:42px;padding:0 12px;font-size:14px;background:#0d131b;border-color:#344156}
+.db-omni input{height:38px;font-size:14px}
+.db-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.db-tab{height:34px;padding:0 12px;font-size:13px;border-radius:7px;background:#161e2a;border:1px solid var(--edge);color:var(--muted)}
+.db-tab:hover{color:var(--fg);border-color:#445269;background:#1d2736}
+.db-tab.active{color:var(--gold);background:#332c23;border-color:#5b472d;font-weight:600}
+.db-tab small{font-size:11px;opacity:.75;margin-left:3px}
+
+/* Overview & quick shortcuts */
+.db-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:20px}
+.db-kpi{display:flex;flex-direction:column;align-items:flex-start;text-align:left;height:auto;padding:14px 16px;border-radius:11px;background:var(--card);border:1px solid var(--edge);gap:3px;white-space:normal}
+.db-kpi:hover{border-color:var(--gold);background:#18202c}
+.db-kpi small{color:var(--muted);font-size:12px}
+.db-kpi strong{font:650 22px/1.3 "Segoe UI",sans-serif;color:var(--fg)}
+.db-kpi span{font-size:11.5px;color:var(--gold)}
+
+.db-sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:20px 0 10px;flex-wrap:wrap}
+.db-sec-head h2,.db-sec-head h3{font-size:15px;color:var(--gold);font-weight:600;letter-spacing:.4px}
+.db-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:12px}
+.db-card{display:flex;flex-direction:column;align-items:stretch;text-align:left;height:auto;padding:13px 15px;border-radius:11px;background:var(--card);border:1px solid var(--edge);gap:6px;white-space:normal;cursor:pointer;transition:border-color .15s,background .15s}
+.db-card:hover{border-color:var(--gold);background:#18212e}
+.db-card-top{display:flex;align-items:center;gap:10px;min-width:0}
+.db-card-title{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-card-sub{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+/* Quality text colors (authentic WoW) */
+.q0{color:#9d9d9d}.q1{color:#f0f4fa}.q2{color:#35e84f}.q3{color:#55a6ff}.q4{color:#c985ff}.q5{color:#ff942e}.q6{color:#e6cc80}
+.fac-A{color:#6fb2ff;border-color:#2b4d7c!important;background:#132138!important}
+.fac-H{color:#f4938c;border-color:#69302c!important;background:#2b1517!important}
+.fac-N{color:#b7c3d4}
+
+/* Filter bar inside list views */
+.db-filters{display:flex;flex-wrap:wrap;gap:9px;align-items:end;padding:14px 18px;border-bottom:1px solid var(--edge);background:#10161f}
+.db-filters label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)}
+.db-filters select,.db-filters input[type=number]{height:34px;font-size:12.5px;background-color:#151d28}
+.db-filters input[type=number]{width:72px}
+.db-check{flex-direction:row!important;align-items:center;gap:6px!important;height:34px;padding:0 10px;border:1px solid #303948;border-radius:7px;background:#151d28;cursor:pointer;color:var(--fg)!important;font-size:12.5px!important}
+.db-check input{width:15px;height:15px;height:auto;margin:0;accent-color:var(--gold)}
+
+/* Table rows inside DB */
+.db-table tr[data-db-open]{cursor:pointer}
+.db-table tr[data-db-open]:hover{background:#1b2430}
+.db-table td{height:56px}
+.db-table .name{max-width:clamp(180px,24vw,380px)}
+.db-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 20px;border-top:1px solid var(--edge);color:var(--muted);font-size:13px;flex-wrap:wrap}
+
+/* Chips & inline tags */
+.db-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.db-chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 9px;border-radius:6px;background:#17202d;border:1px solid #2b3649;color:#cdd7e5}
+.db-chip.primary{color:#f3f7ff;border-color:#3a4a63;background:#182231;font-weight:550}
+.db-chip.stat{color:#4cf097;border-color:#234a3a;background:#10221c;font-weight:550}
+.db-chip.gold{color:var(--gold);border-color:#574428;background:#262016;font-weight:500}
+.db-chip.link{cursor:pointer;height:auto;padding:4px 9px;background:#172130;border:1px solid #2f3d54;color:var(--fg)}
+.db-chip.link:hover{border-color:var(--gold);color:var(--gold);background:#202b3d}
+.db-mat-npc{color:#edbb70}
+.db-mat-sub{color:#6ad4e8}
+
+/* Crafting cost & profit summary bar inside DB item/spell detail */
+.db-cecon{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-top:8px;padding:9px 12px;border-radius:8px;background:#0f1621;border:1px solid #253144}
+.db-cecon>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.db-cecon small{font-size:11.5px;color:var(--muted)}
+.db-cecon b{font-size:13.5px;font-weight:650}
+
+/* Authentic WoW equipment stats card inside item detail */
+.db-statbox{margin-top:14px;padding:13px 15px;border-radius:10px;background:linear-gradient(180deg,#0f1620,#0c1119);border:1px solid #263245;display:flex;flex-direction:column;gap:8px}
+.db-combat-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px 14px;font-size:14px}
+.db-combat-main{color:#f4f7fc;font-weight:650;font-size:15px}
+.db-combat-dps{color:var(--gold);font-weight:600;font-size:13.5px}
+.db-effects{display:flex;flex-direction:column;gap:5px;margin-top:4px;padding-top:8px;border-top:1px solid #1e2938}
+.db-effect-line{color:#35e84f;font-size:13.5px;line-height:1.55}
+.db-effect-line b{font-weight:600}
+.db-brief-stats{color:#9fd8be;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+
+/* Entity detail view */
+.db-crumb{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.db-detail-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,29%,410px);gap:18px;align-items:start}
+.db-pane{padding:20px 22px}
+.db-hero{display:flex;align-items:flex-start;gap:14px;padding-bottom:16px;border-bottom:1px solid var(--edge)}
+.db-hero .articon{width:50px;height:50px;border-radius:9px}
+.db-hero h2{font-size:21px;line-height:1.3;font-weight:650}
+.db-hero .sub{color:var(--muted);font-size:12.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.db-section{margin-top:18px;padding-top:16px;border-top:1px solid #202834}
+.db-section:first-child{margin-top:0;padding-top:0;border-top:0}
+.db-section h3{font-size:14.5px;color:var(--gold);margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.db-desc{background:#0f151e;border:1px solid #232d3d;border-radius:9px;padding:12px 14px;color:#d8e1ee;font-size:13.5px;line-height:1.65;margin-top:12px;white-space:pre-wrap}
+.db-flavor{color:#ffd275;font-style:italic}
+
+/* Visual Quest Chain Stepper */
+.db-chain{position:relative;display:flex;flex-direction:column;gap:8px;padding-left:14px}
+.db-chain::before{content:"";position:absolute;left:22px;top:16px;bottom:16px;width:2px;background:linear-gradient(180deg,#5a472a,#2b3648)}
+.db-cstep{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px 10px 40px;border-radius:9px;border:1px solid #252f3f;background:#101620;text-align:left;height:auto;width:100%;white-space:normal;transition:border-color .15s,background .15s}
+.db-cstep:hover{border-color:var(--gold);background:#18212f}
+.db-cstep.current{border-color:var(--gold);background:linear-gradient(90deg,#2d2519,#151c27);box-shadow:0 0 0 1px #edbb7044}
+.db-cstep-num{position:absolute;left:8px;width:22px;height:22px;border-radius:50%;background:#1c2533;border:1.5px solid #485873;color:#c9d4e4;font:650 11px/19px "Segoe UI",sans-serif;text-align:center}
+.db-cstep.current .db-cstep-num{background:var(--gold);border-color:#ffd794;color:#1d160b}
+.db-cstep-main{flex:1;min-width:0}
+.db-cstep-title{font-weight:600;font-size:13.5px;color:var(--fg);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.db-cstep.current .db-cstep-title{color:var(--gold)}
+.db-cstep-meta{font-size:11.5px;color:var(--muted);margin-top:2px;display:flex;gap:8px;flex-wrap:wrap}
+.db-cstep-rews{display:flex;gap:4px;flex-shrink:0}
+
+/* Mini icon preview strip */
+.db-icons-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.db-boss{border:1px solid var(--edge);border-radius:10px;background:#10161f;margin-bottom:12px;overflow:hidden}
+.db-boss-head{padding:11px 15px;background:#151d29;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid #212a38}
+.db-boss-head b{font-size:14.5px;color:var(--fg)}
+.db-boss-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;padding:12px 14px}
+.db-loot-btn{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:8px;background:#141b26;border:1px solid #222c3c;text-align:left;height:auto;white-space:normal;min-width:0}
+.db-loot-btn:hover{border-color:var(--gold);background:#1b2433}
+.db-loot-btn .mid{min-width:0;flex:1}
+.db-loot-btn .nm{font-size:13px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-loot-btn small{display:block;font-size:11px;color:var(--muted)}
+.db-exchanges{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:9px}
+.db-exchanges .db-loot-btn{padding:10px 12px;gap:11px}
+.db-exchanges .articon{pointer-events:none}
+.db-exchanges .nm{font-size:14px;white-space:normal}
+.db-exchanges small{font-size:12px}
+.db-exchanges .db-exchange-spec{color:#cbd5e1;margin-top:2px}
+.db-exchanges svg{width:14px;color:var(--muted)}
+.db-exchanges button:hover svg{color:var(--gold)}
+#dbBody .db-exchange-cost{display:block;white-space:normal;color:#ffdb8c;line-height:1.45;font-variant-numeric:tabular-nums}
+.dg-filter{display:grid;gap:11px;padding:16px 18px 13px;background:linear-gradient(105deg,#121c29,#10161f);border-bottom:1px solid var(--edge)}
+.db-pane .dg-filter{margin-bottom:14px;border:1px solid var(--edge);border-radius:10px}
+.dg-row,.dg-hits{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:9px}
+.dg-pick{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--muted)}
+.dg-pick select{height:34px;min-width:155px;font-size:12.5px;background-color:#151d28}
+.dg-note,.dg-summary{font-size:12px;color:var(--muted);line-height:1.6}
+.dg-list{padding:15px 18px}
+.dg-summary{margin-bottom:12px}
+.dg-summary strong{margin-right:12px;color:var(--fg);font-size:13px}
+.dg-hits{margin-top:auto;padding-top:9px;border-top:1px solid var(--edge);color:var(--gold);font-size:13px}
+.dg-hits small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+.dg-preview{display:grid;justify-items:center;gap:2px;min-width:26px;cursor:help;font-size:11px;font-variant-numeric:tabular-nums}
+.dg-token{display:grid;gap:4px;min-width:0;align-content:start}
+.dg-token .dg-exchange{margin-left:12px;border-left:2px solid #856e42;background:#1c2027}
+.db-loot-btn .dg-reason{color:#8bd7c6;margin-top:3px;line-height:1.4}
+.db-loot-btn .dg-rank{color:var(--gold);margin-top:2px;line-height:1.45;font-variant-numeric:tabular-nums}
+@media(max-width:640px){
+  .dg-filter,.dg-list{padding:12px}
+  .dg-list .db-grid{grid-template-columns:minmax(0,1fr)}
+  .dg-filter .gh-cls-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  .dg-filter .gh-cls-btn,.dg-filter .gh-spec-btn{padding:0 6px;justify-content:center;font-size:12px}
+  .dg-filter .gh-specs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .dg-pick{width:100%;justify-content:space-between}
+  .dg-pick select{min-width:0;flex:1}
+}
+
+/* Omni search result columns */
+.db-search-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}
+.db-sgroup{padding:15px 17px}
+.db-sgroup-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.db-sgroup-head h3{font-size:14px;color:var(--gold)}
+.db-srow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8px 9px;border-radius:8px;border:1px solid transparent;background:transparent;text-align:left;height:auto;white-space:normal}
+.db-srow:hover{background:#1a2331;border-color:#2d3a4e}
+.db-srow-l{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.db-srow-l .nm{font-weight:550;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-srow-l small{display:block;color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-srow-r{font-size:12px;color:var(--muted);white-space:nowrap;text-align:right}
+
+/* Quick preset pills on overview */
+.db-presets{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.db-preset{height:30px;padding:0 11px;font-size:12px;border-radius:15px;background:#161f2c;border:1px solid #2b374a;color:#c3cfe0}
+.db-preset:hover{border-color:var(--gold);color:var(--gold);background:#24211a}
+.db-preset-gold{background:linear-gradient(180deg,#352a1b,#241d13);border-color:#6e532b;color:var(--gold);font-weight:600}
+.db-preset-gold:hover{background:#423420;border-color:var(--gold);color:#ffe4a8}
+
+/* T0.5 All-Class Upgrade Guide */
+.t05-wrap{display:flex;flex-direction:column;gap:16px}
+.t05-head{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.t05-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.t05-title-row h2{font-size:19px;color:var(--gold);font-weight:650;margin:0}
+.t05-title-row p{color:var(--muted);font-size:13px;margin:4px 0 0;line-height:1.55}
+.t05-controls{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding-top:12px;border-top:1px solid #212b3a}
+.t05-ctrl-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.t05-ctrl-group>small{font-size:12px;color:var(--muted);margin-right:2px}
+.t05-pill{height:30px;padding:0 11px;border-radius:7px;font-size:12.5px;background:#151d29;border:1px solid #2c3749;color:#bcc8da}
+.t05-pill:hover{border-color:#4c5d78;color:var(--fg)}
+.t05-pill.active{background:#32291d;border-color:var(--gold);color:var(--gold);font-weight:600}
+
+.t05-class-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px}
+.t05-cls-card{display:flex;flex-direction:column;gap:5px;padding:11px 13px;border-radius:10px;background:#111722;border:1px solid #253042;text-align:left;height:auto;white-space:normal;cursor:pointer;transition:border-color .15s,background .15s,transform .12s;position:relative;overflow:hidden}
+.t05-cls-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--cls-color,#edbb70);opacity:.75}
+.t05-cls-card:hover{background:#182130;border-color:#4b5c77}
+.t05-cls-card.active{background:linear-gradient(135deg,#24201a,#141c28);border-color:var(--cls-color,var(--gold));box-shadow:0 0 0 1px color-mix(in srgb,var(--cls-color,#edbb70) 35%,transparent)}
+.t05-cls-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.t05-cls-name{font-weight:700;font-size:14.5px;color:var(--cls-color,var(--fg))}
+.t05-cls-sets{font-size:12px;color:#cdd7e5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t05-cls-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--muted);margin-top:2px}
+.t05-cls-cost{color:var(--gold);font-weight:650;font-size:12.5px}
+
+.t05-hero{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.t05-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.t05-hero-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.t05-hero-title h3{font-size:18px;font-weight:700;margin:0}
+.t05-hero-actions{display:flex;gap:8px;flex-wrap:wrap}
+.t05-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px}
+.t05-kpi{padding:12px 14px;border-radius:10px;background:#0f1520;border:1px solid #243043;display:flex;flex-direction:column;gap:4px}
+.t05-kpi small{font-size:11.5px;color:var(--muted)}
+.t05-kpi strong{font:700 18px/1.25 "Segoe UI",sans-serif;color:var(--fg)}
+.t05-kpi span{font-size:11.5px;color:#9eb0c7;line-height:1.45}
+.t05-kpi.gold strong{color:var(--gold)}
+
+.t05-bonuses{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+.t05-bonus{padding:8px 11px;border-radius:8px;background:#101722;border:1px solid #222e40;font-size:12.5px;color:#cfd9e6;line-height:1.5}
+.t05-bonus b{color:#4cf097;margin-right:4px}
+
+.t05-section{padding:18px 20px}
+.t05-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.t05-section-head h3{font-size:15.5px;color:var(--gold);margin:0;font-weight:650}
+
+.t05-table td{vertical-align:middle;padding:9px 10px}
+.t05-item-cell{display:flex;align-items:center;gap:9px;min-width:0}
+.t05-item-cell .plain{padding:0;height:auto;text-align:left;white-space:normal}
+.t05-item-meta{display:flex;flex-wrap:wrap;gap:5px 8px;font-size:11.5px;color:var(--muted);margin-top:2px;align-items:center}
+.t05-arrow{color:var(--gold);font-weight:700;text-align:center;width:28px;font-size:15px}
+.t05-row-dim{opacity:.52}
+
+.t05-stages{display:flex;flex-direction:column;gap:14px}
+.t05-stage{border:1px solid #273245;border-radius:11px;background:#101620;overflow:hidden}
+.t05-stage.dim{opacity:.58;border-style:dashed}
+.t05-stage-head{padding:13px 16px;background:#151d2a;border-bottom:1px solid #232d3f;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.t05-stage-l{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.t05-stage-num{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:var(--gold);color:#1b150b;font:700 12px/1 "Segoe UI",sans-serif}
+.t05-stage-head h4{font-size:15px;font-weight:650;margin:0;color:var(--fg)}
+.t05-stage-r{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12.5px}
+.t05-stage-body{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.t05-stage-desc{font-size:13px;color:#c9d4e3;line-height:1.6;margin:0}
+
+.t05-branch-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
+.t05-branch-card{padding:11px 13px;border-radius:9px;background:linear-gradient(135deg,#1d1924,#131b27);border:1px solid #44355a;display:flex;flex-direction:column;gap:5px}
+.t05-branch-card h5{margin:0;font-size:13px;color:#d6a6ff;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.t05-branch-card p{margin:0;font-size:12px;color:#c6d1e0;line-height:1.5}
+
+.t05-task-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#cfd9e6;line-height:1.55}
+.t05-quests-flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.t05-qbtn{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:7px;font-size:12px;background:#16202e;border:1px solid #2b384d;color:#d7e1ef;height:auto}
+.t05-qbtn:hover{border-color:var(--gold);color:var(--gold);background:#1f2a3b}
+.t05-qbtn.turnin{background:#2d2417;border-color:#745931;color:var(--gold);font-weight:600}
+.t05-qbtn.branch{background:#21192d;border-color:#5b427c;color:#dfb9ff}
+.t05-qbtn small{font-size:10.5px;opacity:.85}
+
+.t05-cost-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:8px}
+.t05-fee-chip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 11px;border-radius:8px;background:#1a1914;border:1px solid #4d3e24;font-size:12.5px}
+.t05-fee-chip b{color:var(--gold);white-space:nowrap}
+.t05-tip{padding:9px 12px;border-radius:8px;background:#101b24;border-left:3px solid #52d9af;font-size:12.5px;color:#b8d7cf;line-height:1.55}
+
+.t05-shop-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #222c3d}
+.t05-banner{padding:13px 15px;border-radius:10px;background:linear-gradient(135deg,#252017,#141b26);border:1px solid #5f4b2c;display:flex;flex-direction:column;gap:8px}
+.t05-banner-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+@media(max-width:1020px){
+  .db-detail-grid{grid-template-columns:1fr}
+}
+@media(max-width:640px){
+  .db-search-grid{grid-template-columns:1fr}
+  .db-boss-items{grid-template-columns:1fr}
+  .t05-class-grid{grid-template-columns:1fr 1fr}
+}

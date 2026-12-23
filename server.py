@@ -4,6 +4,7 @@ from contextlib import closing
 from functools import lru_cache
 import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import ipaddress
 import json
 import os
@@ -16,35 +17,193 @@ import threading
 import traceback
 from urllib.parse import urlsplit, parse_qsl, unquote
 import webbrowser
+import zipfile
 
+import assistant
+import character
+import encyclopedia
+import raid_guides
 import engine
+import halls
 import importer
 import leveling
 import market
-from paths import BASE, ROOT, DB, WTF, PROF
+import wow3d
+import atlas
+from paths import BASE, CLIENT, ROOT, DB, WTF, PROF
 
 WEB = BASE/'web'
 TS_NETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
 ASSETS = {'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
           '/history.js':('history.js','text/javascript'),'/history.css':('history.css','text/css'),
           '/leveling.js':('leveling.js','text/javascript'),'/leveling.css':('leveling.css','text/css'),
+          '/atlas.js':('atlas.js','text/javascript'),'/atlas.css':('atlas.css','text/css'),
+          '/db.js':('db.js','text/javascript'),'/db.css':('db.css','text/css'),
+          '/raids.js':('raids.js','text/javascript'),'/raids.css':('raids.css','text/css'),
+          '/gear.js':('gear.js','text/javascript'),'/gear.css':('gear.css','text/css'),
+          '/wow3d.js':('wow3d.js','text/javascript'),
+          '/talents.js':('talents.js','text/javascript'),'/talents.css':('talents.css','text/css'),
+          '/char.js':('char.js','text/javascript'),'/char.css':('char.css','text/css'),
+          '/tooltip.js':('tooltip.js','text/javascript'),'/tooltip.css':('tooltip.css','text/css'),
           '/app.js':('app.js','text/javascript'),'/logo.svg':('logo.svg','image/svg+xml')}
 
 
+def _blp2_to_png(raw: bytes) -> bytes | None:
+    """Pure-Python WoW BLP2 (Paletted / DXT1 / DXT3 / DXT5 / Raw BGRA) -> RGBA PNG encoder."""
+    import struct as _st
+    import zlib as _zl
+    if len(raw) < 148 or raw[:4] != b'BLP2':
+        return None
+    _typ, comp, a_depth, a_type, _mips, w, h = _st.unpack_from('<IBBBBII', raw, 4)
+    if not (0 < w <= 1024 and 0 < h <= 1024):
+        return None
+    mip_off = _st.unpack_from('<I', raw, 20)[0]
+    if mip_off >= len(raw):
+        return None
+
+    rgba = bytearray(w * h * 4)
+
+    def _rgb565(c: int) -> tuple[int, int, int]:
+        return (((c >> 11) & 31) * 255 // 31, ((c >> 5) & 63) * 255 // 63, (c & 31) * 255 // 31)
+
+    if comp == 1:
+        pal = raw[148:1172]
+        n_px = w * h
+        idx_end = mip_off + n_px
+        if idx_end > len(raw):
+            return None
+        for i in range(n_px):
+            pi = raw[mip_off + i] * 4
+            if a_depth == 8 and idx_end + i < len(raw):
+                a = raw[idx_end + i]
+            elif a_depth == 4 and idx_end + (i >> 1) < len(raw):
+                a = ((raw[idx_end + (i >> 1)] >> ((i & 1) * 4)) & 0xF) * 17
+            elif a_depth == 1 and idx_end + (i >> 3) < len(raw):
+                a = 255 if ((raw[idx_end + (i >> 3)] >> (i & 7)) & 1) else 0
+            else:
+                a = 255
+            o = i * 4
+            rgba[o] = pal[pi + 2]
+            rgba[o + 1] = pal[pi + 1]
+            rgba[o + 2] = pal[pi]
+            rgba[o + 3] = a
+    elif comp == 2:
+        bx_cnt = (w + 3) // 4
+        by_cnt = (h + 3) // 4
+        blk_sz = 8 if a_type == 0 else 16
+        pos = mip_off
+        for by in range(by_cnt):
+            for bx in range(bx_cnt):
+                if pos + blk_sz > len(raw):
+                    break
+                alphas = None
+                if a_type == 1:  # DXT3
+                    a64 = _st.unpack_from('<Q', raw, pos)[0]
+                    alphas = [((a64 >> (k * 4)) & 0xF) * 17 for k in range(16)]
+                    c_off = pos + 8
+                elif a_type == 7:  # DXT5
+                    a0, a1 = raw[pos], raw[pos + 1]
+                    abits = int.from_bytes(raw[pos + 2 : pos + 8], 'little')
+                    if a0 > a1:
+                        apal = (a0, a1, (6 * a0 + a1) // 7, (5 * a0 + 2 * a1) // 7, (4 * a0 + 3 * a1) // 7,
+                                (3 * a0 + 4 * a1) // 7, (2 * a0 + 5 * a1) // 7, (a0 + 6 * a1) // 7)
+                    else:
+                        apal = (a0, a1, (4 * a0 + a1) // 5, (3 * a0 + 2 * a1) // 5,
+                                (2 * a0 + 3 * a1) // 5, (a0 + 4 * a1) // 5, 0, 255)
+                    alphas = [apal[(abits >> (k * 3)) & 7] for k in range(16)]
+                    c_off = pos + 8
+                else:  # DXT1
+                    c_off = pos
+
+                c0, c1, cbits = _st.unpack_from('<HHI', raw, c_off)
+                r0, g0, b0 = _rgb565(c0)
+                r1, g1, b1 = _rgb565(c1)
+                if a_type != 0 or c0 > c1 or a_depth == 0:
+                    cols = (
+                        (r0, g0, b0, 255),
+                        (r1, g1, b1, 255),
+                        ((2 * r0 + r1) // 3, (2 * g0 + g1) // 3, (2 * b0 + b1) // 3, 255),
+                        ((r0 + 2 * r1) // 3, (g0 + 2 * g1) // 3, (b0 + 2 * b1) // 3, 255),
+                    )
+                else:
+                    cols = (
+                        (r0, g0, b0, 255),
+                        (r1, g1, b1, 255),
+                        ((r0 + r1) // 2, (g0 + g1) // 2, (b0 + b1) // 2, 255),
+                        (0, 0, 0, 0),
+                    )
+                for py in range(4):
+                    yy = by * 4 + py
+                    if yy >= h:
+                        continue
+                    for px in range(4):
+                        xx = bx * 4 + px
+                        if xx >= w:
+                            continue
+                        k = py * 4 + px
+                        r, g, b, a = cols[(cbits >> (k * 2)) & 3]
+                        if alphas is not None:
+                            a = alphas[k]
+                        o = (yy * w + xx) * 4
+                        rgba[o] = r
+                        rgba[o + 1] = g
+                        rgba[o + 2] = b
+                        rgba[o + 3] = a
+                pos += blk_sz
+    elif comp == 3:
+        n_px = w * h
+        if mip_off + n_px * 4 > len(raw):
+            return None
+        for i in range(n_px):
+            s = mip_off + i * 4
+            o = i * 4
+            rgba[o] = raw[s + 2]
+            rgba[o + 1] = raw[s + 1]
+            rgba[o + 2] = raw[s]
+            rgba[o + 3] = raw[s + 3]
+    else:
+        return None
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        return _st.pack('>I', len(payload)) + tag + payload + _st.pack('>I', _zl.crc32(tag + payload) & 0xFFFFFFFF)
+
+    stride = w * 4
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        rows.extend(rgba[y * stride : (y + 1) * stride])
+    ihdr = _st.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n' + _chunk(b'IHDR', ihdr) + _chunk(b'IDAT', _zl.compress(bytes(rows), 6)) + _chunk(b'IEND', b'')
+
+
 class Terminal:
-    def __init__(self):
+    def __init__(self,refresh=True):
         market.initialize()
         self.items, self.spells, self.origin = market.game_catalog()
         self.recipes, self.vendors = market.recipes_and_vendors(self.items,self.spells)
+        self._subcrafts_by_out = engine._index_subcrafts(self.recipes)
+        self._recipes_by_spell = {r['spell']: r for r in self.recipes}
         self.watchlists, self.watchlist_meta = market.watchlist()
         self._level_cat = None
-        self.lock = threading.Lock()
+        self._encyclopedia = None
+        self._halls = None
+        self._wow3d = None
+        self._casc = None
+        self._icon_ckeys = None
+        self._casc_failed = False
+        self._icon_lock = threading.Lock()
+        self._missing_icons = set()
+        self.lock = threading.RLock()
+        self._init_lock = threading.RLock()
         self.monitor = importer.Monitor()
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.watch,daemon=True)
-        self.version = -1
+        self.version = None
         self.notes = []
-        self.refresh(True)
+        if refresh:
+            self.refresh(True,log_duplicate=False)
+        else:
+            self.invalidate()
 
     def watch(self):
         while not self.stop.wait(importer.INTERVAL):
@@ -56,17 +215,18 @@ class Terminal:
 
     def invalidate(self):
         with closing(market.connect()) as db:
-            version = db.execute('SELECT count(*) FROM scans').fetchone()[0]
+            version = db.execute('SELECT count(*), coalesce(max(ts), 0) FROM scans').fetchone()
         if self.version != version:
             self.version = version
             self.book.cache_clear()
             self.analyze.cache_clear()
+            self.portfolio.cache_clear()
             self.level_overview.cache_clear()
             self.level_plan.cache_clear()
 
-    def refresh(self,force=False):
+    def refresh(self,force=False,log_duplicate=None):
         with self.lock:
-            events = self.monitor.poll(force)
+            events = self.monitor.poll(force,log_duplicate=log_duplicate)
             self.notes = self.monitor.notes
             self.invalidate()
             return importer.summary(events)[0]
@@ -85,13 +245,178 @@ class Terminal:
     @lru_cache(maxsize=6)
     def analyze(self,key,ts,cfg_items):
         cfg = dict(cfg_items)
-        return tuple(engine.analyze(self.book(key,ts),self.items,self.recipes,self.vendors,cfg,
-                                    watchlist=market.watchlist_for(key,self.watchlists)))
+        book = self.book(key,ts)
+        plans = engine.analyze(book,self.items,self.recipes,self.vendors,cfg,
+                               watchlist=market.watchlist_for(key,self.watchlists))
+        cat = self.level_catalog()
+        if cat and cat.available:
+            fac = leveling.faction_from_key(key)
+            for p in plans:
+                if p['kind'] == 'craft':
+                    src = leveling.recipe_source(cat, p['spell'], fac, book, full=False)
+                    if src:
+                        p['learn'] = src
+        return tuple(plans)
+
+    @lru_cache(maxsize=8)
+    def portfolio(self,key,ts,cfg_items,prof='',include_gear=True):
+        cfg = dict(cfg_items)
+        result = self.analyze(key,ts,cfg_items)
+        port = engine.portfolio(result,self.book(key,ts),self.recipes,self.vendors,cfg,self.items,
+                                prof=prof,include_gear=include_gear)
+        learn_by_spell = {p['spell']: p['learn'] for p in result if p['kind'] == 'craft' and p.get('learn')}
+        for a in port.get('actions', ()):
+            if a.get('kind') == 'craft' and a.get('spell') in learn_by_spell:
+                a['learn'] = learn_by_spell[a['spell']]
+        return port
 
     def level_catalog(self):
         if self._level_cat is None:
-            self._level_cat = leveling.Catalog(self.items)
+            with self._init_lock:
+                if self._level_cat is None:
+                    self._level_cat = leveling.Catalog(self.items)
         return self._level_cat
+
+    def encyclopedia(self):
+        if self._encyclopedia is None:
+            cat = self.level_catalog()
+            with self._init_lock:
+                if self._encyclopedia is None:
+                    self._encyclopedia = encyclopedia.Encyclopedia(
+                        db_items=self.items, db_spells=self.spells, cat=cat
+                    )
+        return self._encyclopedia
+
+    def halls(self):
+        if self._halls is None:
+            enc = self.encyclopedia()
+            with self._init_lock:
+                if self._halls is None:
+                    self._halls = halls.Halls(encyclopedia_engine=enc)
+        return self._halls
+
+    def wow3d_engine(self):
+        if self._wow3d is None:
+            with self._init_lock:
+                if self._wow3d is None:
+                    self._wow3d = wow3d.Wow3DEngine()
+        return self._wow3d
+
+    def ensure_icon(self, fid: int):
+        if fid <= 0:
+            return None
+        target = BASE / 'data' / 'icons' / f'{fid}.png'
+        if target.is_file():
+            return target
+        if fid in self._missing_icons or self._casc_failed:
+            return None
+        with self._icon_lock:
+            if target.is_file():
+                return target
+            if fid in self._missing_icons or self._casc_failed:
+                return None
+            try:
+                import sys as _sys
+                wowdb_dir = BASE / 'vendor' / 'wowdb'
+                if not (ROOT / 'Data').is_dir() or not wowdb_dir.is_dir():
+                    self._casc_failed = True
+                    return None
+                if str(wowdb_dir) not in _sys.path:
+                    _sys.path.insert(0, str(wowdb_dir))
+                from backend.casc_reader import CASCStorage
+                if self._casc is None:
+                    c = CASCStorage(ROOT / 'Data', ROOT, product='wowf', logger=lambda *a: None)
+                    c.open()
+                    self._casc = c
+                if self._icon_ckeys is None:
+                    self._icon_ckeys = self._scan_casc_icon_ckeys(fid)
+                ckey = self._icon_ckeys.get(fid)
+                if ckey is None:
+                    # Rescan once for a previously unseen fid
+                    ckey = self._scan_casc_icon_ckeys(fid, single_only=True).get(fid)
+                    if ckey is not None:
+                        self._icon_ckeys[fid] = ckey
+                if ckey is not None:
+                    try:
+                        raw = self._casc.read_by_ckey(ckey)
+                        png = _blp2_to_png(raw) if raw else None
+                        if png:
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            tmp = target.with_suffix('.tmp')
+                            tmp.write_bytes(png)
+                            tmp.replace(target)
+                            return target
+                    except Exception:
+                        pass
+                self._missing_icons.add(fid)
+            except Exception:
+                self._casc_failed = True
+            return None
+
+    def _scan_casc_icon_ckeys(self, fid: int, single_only: bool = False) -> dict[int, bytes]:
+        """Index CKey bytes for all encyclopedia icon FileDataIDs from the CASC root manifest."""
+        import sqlite3 as _sql
+        import struct as _struct
+        wanted: set[int] = {fid}
+        if not single_only:
+            enc_path = encyclopedia.ENCYC_DB
+            if enc_path.is_file():
+                try:
+                    with closing(_sql.connect(enc_path.as_uri() + '?mode=ro', uri=True)) as con:
+                        wanted.update(r[0] for r in con.execute('SELECT DISTINCT icon_id FROM items WHERE icon_id>0'))
+                except Exception:
+                    pass
+            try:
+                wanted.update(self.halls().talent_icon_ids())
+            except Exception:
+                pass
+        found: dict[int, bytes] = {}
+        root_vals = self._casc.build_config.get('root', [])
+        if not root_vals:
+            return found
+        data = self._casc.read_by_ckey(bytes.fromhex(root_vals[0]))
+        if not data:
+            return found
+        pos = 0
+        version = 1
+        if data[:4] in (b'TSFM', b'MFST'):
+            hdr_or_total, ver = _struct.unpack_from('<II', data, 4)
+            if hdr_or_total in (24, 28, 32) and ver <= 4:
+                pos = hdr_or_total
+                version = ver
+            else:
+                pos = 12
+        total_len = len(data)
+        while pos + 12 <= total_len:
+            if version >= 2:
+                if pos + 17 > total_len:
+                    break
+                num, _loc, c1, c2, c3 = _struct.unpack_from('<IIIIB', data, pos)
+                cf = c1 | c2 | (c3 << 17)
+                pos += 17
+            else:
+                num, cf, _loc = _struct.unpack_from('<III', data, pos)
+                pos += 12
+            if num == 0 or num > 2_000_000:
+                break
+            has_hash = (cf & 0x10000000) == 0
+            deltas_b = num * 4
+            ckeys_b = num * 16
+            blk_b = deltas_b + ckeys_b + (num * 8 if has_hash else 0)
+            if pos + blk_b > total_len:
+                break
+            deltas = _struct.unpack_from(f'<{num}i', data, pos)
+            ck_off = pos + deltas_b
+            cur_fid = 0
+            for idx, d in enumerate(deltas):
+                cur_fid += d
+                if cur_fid in wanted and cur_fid not in found:
+                    found[cur_fid] = data[ck_off + idx * 16 : ck_off + (idx + 1) * 16]
+                cur_fid += 1
+            pos += blk_b
+            if len(found) >= len(wanted):
+                break
+        return found
 
     @lru_cache(maxsize=6)
     def level_overview(self,key,ts,opts_items):
@@ -103,14 +428,105 @@ class Terminal:
         return leveling.plan_profession(self.level_catalog(),self.book(key,ts),self.vendors,
                                         market.watchlist_for(key,self.watchlists),slug,dict(opts_items))
 
+    def analyze_character(self, body: dict):
+        raw = body.get('raw')
+        if raw is None:
+            raise ValueError('缺少角色导出字符串')
+        cfg_in = body.get('cfg') if isinstance(body.get('cfg'), dict) else {}
+        try:
+            cfg = engine.settings(cfg_in)
+        except Exception:
+            cfg = dict(engine.DEFAULTS)
+        cfg_items = tuple(sorted(cfg.items()))
+        key = str(body.get('key') or '')
+        ts = int(body['ts']) if str(body.get('ts') or '').isdigit() else 0
+        if not (key and ts):
+            scans = market.scans()
+            if scans:
+                key, ts = scans[0]['key'], int(scans[0]['observedAt'])
+        book = {}
+        plans = ()
+        fac_hint = 'H'
+        if key and ts:
+            try:
+                book = self.book(key, ts)
+                plans = self.analyze(key, ts, cfg_items)
+                fac_hint = leveling.faction_from_key(key)
+            except Exception:
+                book = {}
+                plans = ()
+        return character.analyze_character(
+            raw,
+            enc=self.encyclopedia(),
+            hl=self.halls(),
+            book=book,
+            plans=plans,
+            items_db=self.items,
+            spells_db=self.spells,
+            recipes=self.recipes,
+            vendors=self.vendors,
+            cat=self.level_catalog(),
+            cfg=cfg,
+            faction_hint=fac_hint,
+            spec_override=str(body.get('spec') or ''),
+            stage_override=str(body.get('stage') or ''),
+        )
+
+    def char_assistant(self, body: dict):
+        ana = self.analyze_character(body)
+        cfg_in = body.get('cfg') if isinstance(body.get('cfg'), dict) else {}
+        try:
+            cfg = engine.settings(cfg_in)
+        except Exception:
+            cfg = dict(engine.DEFAULTS)
+        key = str(body.get('key') or '')
+        ts = int(body['ts']) if str(body.get('ts') or '').isdigit() else 0
+        if not (key and ts):
+            scans = market.scans()
+            if scans:
+                key, ts = scans[0]['key'], int(scans[0]['observedAt'])
+        book = {}
+        if key and ts:
+            try:
+                book = self.book(key, ts)
+            except Exception:
+                book = {}
+        return assistant.build_assistant_plan(
+            ana,
+            hl=self.halls(),
+            book=book,
+            items_db=self.items,
+            cfg=cfg,
+            hours=float(body.get('hours', 2.0)),
+            goal=str(body.get('goal') or 'balanced'),
+            playstyle=str(body.get('playstyle') or 'any'),
+            use_cash=bool(body.get('useCash', True)),
+            days_per_week=int(body.get('daysPerWeek', 5)),
+        )
+
+    def build_addon_zip(self) -> bytes:
+        addon_dir = BASE / 'addon' / 'GoldveinSync'
+        if not addon_dir.is_dir():
+            raise FileNotFoundError('未找到 GoldveinSync 插件目录')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(addon_dir.rglob('*')):
+                if p.is_file():
+                    arc = Path('GoldveinSync') / p.relative_to(addon_dir)
+                    zf.write(p, arcname=arc.as_posix())
+        return buf.getvalue()
+
     def route(self,path,params):
+        if path=='/api/prefs':
+            return market.get_prefs()
         if path=='/api/imports':
             return dict(**importer.recent(),checked=self.monitor.checked,
                         running=self.worker.is_alive(),interval=importer.INTERVAL)
         if path in ('/api/sync','/api/state'):
             added = self.refresh(True) if path=='/api/sync' else 0
             scans = market.scans()
-            if self.version != len(scans):
+            ver = (len(scans), max((int(s['observedAt']) for s in scans), default=0))
+            if self.version != ver:
                 with self.lock:
                     self.invalidate()
             paths = dict(db=str(DB),game=str(ROOT/'Data'),prof=str(PROF),wtf=str(WTF/'<账号>'/'SavedVariables'/'ForeverAH.lua'),
@@ -118,7 +534,208 @@ class Terminal:
                          archives=str(market.HISTORY.parent/'archives'))
             return dict(scans=scans,added=added,notes=self.notes,origin=self.origin,items=len(self.items),
                         spells=len(self.spells),recipes=len(self.recipes),defaults=engine.DEFAULTS,
-                        watchlistMeta=self.watchlist_meta,paths=paths)
+                        watchlistMeta=self.watchlist_meta,paths=paths,prefsRev=market.prefs_rev())
+        if path == '/api/db/raids':
+            return raid_guides.catalog(self.halls())
+        if path == '/api/db/model':
+            return self.wow3d_engine().npc_scene(int(params['id']))
+        if path.startswith('/api/db/'):
+            book = None
+            fac = 'H'
+            if params.get('key') and params.get('ts'):
+                try:
+                    book = self.book(params['key'], int(params['ts']))
+                    fac = leveling.faction_from_key(params['key'])
+                except Exception:
+                    book = None
+            enc = self.encyclopedia()
+            if path == '/api/db/overview':
+                return dict(enc.overview(book), dungeonClasses=self.halls().gear_meta()['classes'],
+                            dungeonStages=[dict(id=s['id'], name=s['short']) for s in halls.STAGES])
+            if path == '/api/db/t05':
+                qfac = params.get('fac', '').strip().upper()
+                if qfac in ('A', 'H'):
+                    fac = qfac
+                return enc.t05_guide(book=book, vendors=self.vendors, faction=fac)
+            if path == '/api/db/search':
+                return enc.search(params.get('q', ''), book, limit=int(params.get('limit', 8)))
+            matches = None
+            if ((path == '/api/db/list' and params.get('tab') == 'dungeons')
+                    or (path == '/api/db/detail' and params.get('type') == 'dungeon')):
+                matches = self.halls().dungeon_matches(params.get('dclass', ''), params.get('dspec', ''),
+                                                        params.get('dtop', ''))
+            if path == '/api/db/list':
+                return enc.browse(params.get('tab', 'items'), params, book, dungeon_matches=matches)
+            if path == '/api/db/detail':
+                try:
+                    fee_val = float(params.get('fee', engine.DEFAULTS['fee']))
+                    if not 0 <= fee_val <= 30:
+                        fee_val = float(engine.DEFAULTS['fee'])
+                except (TypeError, ValueError):
+                    fee_val = float(engine.DEFAULTS['fee'])
+                sub_mode = str(params.get('subcraft', engine.DEFAULTS['subcraft']))
+                if sub_mode not in engine.SUBCRAFT_MODES:
+                    sub_mode = engine.DEFAULTS['subcraft']
+                return enc.detail(
+                    params['type'], params['id'], book=book, cat=self.level_catalog(), faction=fac,
+                    vendors=self.vendors, by_out=self._subcrafts_by_out, fee=fee_val, subcraft=sub_mode,
+                    dungeon_matches=matches,
+                )
+            raise ValueError('未知数据库接口')
+        if path.startswith('/api/gear/3d/'):
+            eng = self.wow3d_engine()
+            if path == '/api/gear/3d/meta':
+                return dict(available=eng.available, races=eng.races_meta(),
+                            defaultClassRace=wow3d.DEFAULT_CLASS_RACE)
+            if path == '/api/gear/3d/char':
+                return eng.character_mesh(params.get('race', 'human_m'))
+            if path == '/api/gear/3d/item':
+                return eng.item_mesh(int(params.get('fid', '0')))
+            if path == '/api/gear/3d/visuals':
+                race = params.get('race', 'human_m')
+                slot_items: dict[str, tuple[int, int]] = {}
+                for tok in (params.get('slots') or '').split(','):
+                    parts = tok.strip().split(':')
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        sk = parts[0]
+                        iid = int(parts[1])
+                        inv = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else int(self.items.get(iid, {}).get('inventory_type', 0) or 0)
+                        slot_items[sk] = (iid, inv)
+                return eng.resolve_loadout_visuals(race, slot_items)
+            raise ValueError('未知 3D 模型接口')
+        if path.startswith('/api/gear/') or path.startswith('/api/talents/'):
+            book = None
+            if params.get('key') and params.get('ts'):
+                try:
+                    book = self.book(params['key'], int(params['ts']))
+                except Exception:
+                    book = None
+            hl = self.halls()
+            if path == '/api/gear/meta':
+                return hl.gear_meta()
+            if path == '/api/gear/bis':
+                return hl.gear_bis(params.get('cls', 'WARRIOR'), params.get('spec', ''), params.get('stage', 'p1'), book)
+            if path == '/api/gear/resolve':
+                raw_ids = [int(x) for x in re.findall(r'\d+', params.get('ids', ''))[:60]]
+                return hl.resolve_items(raw_ids, book)
+            if path == '/api/gear/search':
+                return dict(items=hl.search_slot_items(
+                    params.get('cls', 'WARRIOR'), params.get('slot', 'head'), params.get('q', ''), book
+                ))
+            if path == '/api/gear/decode':
+                dec = halls.decode_gigp1(params.get('code', ''))
+                iids = [v['itemId'] for v in dec['slots'].values() if v.get('itemId')]
+                res = hl.resolve_items(iids, book)
+                return dict(**dec, items=res['items'], sets=res['sets'])
+            if path == '/api/talents/meta':
+                return hl.talents_meta()
+            if path == '/api/talents/class':
+                return hl.talents_class(params.get('cls', 'WARRIOR'))
+            raise ValueError('未知大厅接口')
+        if path == '/api/char/sample':
+            return dict(code=character.make_sample_gvchar(self.halls()))
+        if path == '/api/char/addon-info':
+            return dict(
+                name='GoldveinSync',
+                version='1.0.1',
+                sourceDir=str(BASE / 'addon' / 'GoldveinSync'),
+                targetDir=str(CLIENT / 'Interface' / 'AddOns' / 'GoldveinSync'),
+                installScript=str(BASE / 'addon' / 'install_addon.ps1'),
+                downloadUrl='/api/char/download-addon',
+            )
+        if path == '/api/tooltip':
+            i = int(params['id'])
+            sp = int(params['spell']) if params.get('spell') and params['spell'].lstrip('-').isdigit() else None
+            book = {}
+            fac = 'H'
+            wl = None
+            if params.get('key') and params.get('ts'):
+                try:
+                    book = self.book(params['key'], int(params['ts']))
+                    fac = leveling.faction_from_key(params['key'])
+                    wl = market.watchlist_for(params['key'], self.watchlists)
+                except Exception:
+                    book = {}
+            try:
+                fee_val = float(params.get('fee', engine.DEFAULTS['fee']))
+                if not 0 <= fee_val <= 30:
+                    fee_val = float(engine.DEFAULTS['fee'])
+            except (TypeError, ValueError):
+                fee_val = float(engine.DEFAULTS['fee'])
+            sub_mode = str(params.get('subcraft', engine.DEFAULTS['subcraft']))
+            if sub_mode not in engine.SUBCRAFT_MODES:
+                sub_mode = engine.DEFAULTS['subcraft']
+            cat = self.level_catalog()
+            tip = leveling.item_tooltip(cat, i, fac, book,
+                                        spell=sp, watchlist=wl, db_items=self.items)
+            extra = self.encyclopedia().item_extra_for_tooltip(i)
+            if extra:
+                if (not tip.get('name') or tip['name'].startswith('物品 #')) and extra.get('name'):
+                    tip['name'] = extra['name']
+                if extra.get('icon') and not tip.get('icon'):
+                    tip['icon'] = extra['icon']
+                for k in ('quality', 'itemLevel', 'reqLevel', 'bonding', 'slot', 'category', 'subclass', 'speed', 'maxStack', 'desc'):
+                    v = extra.get(k)
+                    if v not in (None, '', 0) and (not tip.get(k) or k in ('quality', 'itemLevel', 'reqLevel', 'slot', 'bonding', 'speed')):
+                        tip[k] = v
+                if (extra.get('sell') and not tip.get('noVendorValue')
+                        and tip.get('sellSource') not in ('游戏缓存', '快照')):
+                    tip['sell'] = extra['sell']
+                for k in ('stats', 'armor', 'dmgMin', 'dmgMax', 'dps', 'effects', 'gearSrc', 'exchangeCost', 'setName', 'setBonuses', 'startQuestId'):
+                    if extra.get(k):
+                        tip[k] = extra[k]
+                # Fallback recipe metadata from encyclopedia when leveling catalog doesn't include it
+                if not tip.get('craft') and extra.get('craft'):
+                    tip['craft'] = dict(extra['craft'])
+            cr = tip.get('craft')
+            if cr:
+                if cr.get('outputId') and not cr.get('outputLow'):
+                    ob = book.get(int(cr['outputId']))
+                    if ob and ob.get('levels'):
+                        cr['outputLow'] = round(ob['low'])
+                # Populate reagents for essence conversions (negative spell IDs)
+                if not cr.get('mats') and cr.get('spell') in self._recipes_by_spell:
+                    mrec = self._recipes_by_spell[cr['spell']]
+                    cr['yieldMin'] = mrec.get('yieldMin', 1)
+                    cr['mats'] = [
+                        dict(id=mi, name=(book.get(mi, {}).get('name') or self.items.get(mi, {}).get('name') or f'物品 #{mi}'), qty=mn)
+                        for mi, mn in mrec.get('mats', ())
+                    ]
+                if cr.get('mats'):
+                    if tip.get('isRecipe'):
+                        out_oid = int(cr.get('outputId') or 0)
+                    else:
+                        out_oid = int(cr.get('outputId') or i)
+                    mats_pairs = [(m['id'], m['qty']) for m in cr['mats']]
+                    econ = engine.craft_economics(
+                        mats_pairs, out_oid, cr.get('yieldMin', 1),
+                        book, self.items, self.vendors,
+                        prof=cr.get('prof', ''), spell=cr.get('spell', 0),
+                        by_out=self._subcrafts_by_out, subcraft=sub_mode, fee=fee_val,
+                    )
+                    mat_by_id = {m['id']: m for m in econ['mats']}
+                    for m in cr['mats']:
+                        em = mat_by_id.get(m['id'])
+                        if em:
+                            m['cost'] = em['cost']
+                            m['unitCost'] = em['unitCost']
+                            m['source'] = em['source']
+                            m['missing'] = em['missing']
+                    cr['cost'] = econ['cost']
+                    cr['unitCost'] = econ['unitCost']
+                    cr['directCost'] = econ['directCost']
+                    cr['subcraftSave'] = econ['subcraftSave']
+                    cr['knownCost'] = econ['knownCost']
+                    cr['missingMats'] = [m['name'] for m in econ['missingMats']]
+                    cr['exit'] = econ['exit']
+                    cr['exitLabel'] = econ['exitLabel']
+                    cr['revenue'] = econ['revenue']
+                    cr['profit'] = econ['profit']
+                    cr['roi'] = econ['roi']
+                    cr['isBop'] = econ['isBop']
+                    cr['feePct'] = econ['feePct']
+                    cr['hasMarket'] = bool(book)
+            return tip
         key,ts = params['key'],int(params['ts'])
         if path=='/api/history':
             return dict(series=market.timeline(key,int(params['id']),ts))
@@ -129,12 +746,14 @@ class Terminal:
         book = self.book(key,ts)
         if path=='/api/analysis':
             cfg = engine.settings(params)
+            cfg_items = tuple(sorted(cfg.items()))
             wl = market.watchlist_for(key,self.watchlists)
-            result = list(self.analyze(key,ts,tuple(sorted(cfg.items()))))
-            port = engine.portfolio(result,book,self.recipes,self.vendors,cfg,self.items,
-                                    prof=params.get('comboProf',''))
+            result = list(self.analyze(key,ts,cfg_items))
+            port = self.portfolio(key,ts,cfg_items,
+                                  prof=params.get('comboProf',''),
+                                  include_gear=params.get('comboGear','1')!='0')
             def row_of(r, off_ah=False):
-                out = ({k:v for k,v in r.items() if k not in ('history','levels','variants','cls')} |
+                out = ({k:v for k,v in r.items() if k not in ('history','histMeds','levels','variants','cls')} |
                        {'variants':len(r['variants']), 'samples':len(r['history']),
                         'reference':median(p for _,p in r['history']) if len(r['history'])>=3 else None})
                 if r['id'] in wl:
@@ -144,42 +763,75 @@ class Terminal:
                 return out
             rows = [row_of(r) for r in book.values()]
             seen = set(book)
+            cat = self.level_catalog()
+            def add_off_ah(iid):
+                if not iid or iid in seen:
+                    return
+                seen.add(iid)
+                synth = engine._synth_item(iid,self.items)
+                synth['category'] = market.CLASSES.get(synth['cls'],'其它')
+                if cat and cat.available:
+                    synth['icon'] = cat.item_icon(iid)
+                    synth['quality'] = cat.item_quality(iid)
+                rows.append(row_of(synth, True))
             for p in result:
-                if p['id'] not in seen:
-                    seen.add(p['id'])
-                    synth = engine._synth_item(p['id'],self.items)
-                    synth['category'] = market.CLASSES.get(synth['cls'],'其它')
-                    rows.append(row_of(synth, True))
+                add_off_ah(p['id'])
+                for m in p.get('mats') or ():
+                    add_off_ah(m['id'])
+                for m in p.get('rawMats') or ():
+                    add_off_ah(m['id'])
+                for s in p.get('subcrafts') or ():
+                    add_off_ah(s['id'])
+                if p.get('learn') and p['learn'].get('itemId'):
+                    add_off_ah(p['learn']['itemId'])
             return dict(plans=result,items=rows,settings=cfg,portfolio=port,
                         matched=sum(i in self.items for i in book),
                         unknown=sum(r['name'].startswith('物品 #') for r in book.values()))
         if path=='/api/portfolio':
             cfg = engine.settings(params)
-            result = self.analyze(key,ts,tuple(sorted(cfg.items())))
-            return engine.portfolio(result,book,self.recipes,self.vendors,cfg,self.items,
-                                    prof=params.get('prof',''),
-                                    include_gear=params.get('includeGear','1')!='0')
+            return self.portfolio(key,ts,tuple(sorted(cfg.items())),
+                                  prof=params.get('prof',''),
+                                  include_gear=params.get('includeGear','1')!='0')
         if path=='/api/leveling-overview':
-            opts = tuple(sorted((k,params[k]) for k in ('faction','start','target','mode','sources','reserve','maxColor','overtime','allowExotic','fee') if k in params))
+            opts = tuple(sorted((k,params[k]) for k in ('faction','start','target','mode','sources','reserve','maxColor','overtime','allowExotic','maxGross','fee') if k in params))
             return self.level_overview(key,ts,opts)
         if path=='/api/leveling':
             slug = params['slug']
-            opts = tuple(sorted((k,params[k]) for k in ('faction','start','target','mode','sources','reserve','maxColor','overtime','spec','allowExotic','routeMode','fee') if k in params))
+            opts = tuple(sorted((k,params[k]) for k in ('faction','start','target','mode','sources','reserve','maxColor','overtime','spec','allowExotic','routeMode','maxGross','fee') if k in params))
             return self.level_plan(key,ts,slug,opts)
         if path=='/api/item':
             i = int(params['id'])
             entry = book.get(i,{})
-            return dict(levels=entry.get('levels',[]),variants=entry.get('variants',[]),
-                        series=market.timeline(key,i,ts),dbPrice=self.items.get(i,{}).get('sell_price_copper'))
+            out = dict(levels=entry.get('levels',[]),variants=entry.get('variants',[]),
+                       series=market.timeline(key,i,ts),dbPrice=self.items.get(i,{}).get('sell_price_copper'))
+            if params.get('spell'):
+                cat = self.level_catalog()
+                fac = leveling.faction_from_key(key)
+                src = leveling.recipe_source(cat, int(params['spell']), fac, book, full=True)
+                if src:
+                    if params.get('subSpells'):
+                        subs = []
+                        for tok in params['subSpells'].split(',')[:12]:
+                            tok = tok.strip()
+                            if tok.lstrip('-').isdigit():
+                                ss = leveling.recipe_source(cat, int(tok), fac, book, full=False)
+                                if ss:
+                                    subs.append(dict(spell=int(tok), **ss))
+                        if subs:
+                            src['subSources'] = subs
+                    out['recipeSource'] = src
+            return out
         raise ValueError('未知接口')
 
 
 class Handler(BaseHTTPRequestHandler):
     def respond(self,body,mime='application/json',code=200):
         self.send_response(code)
-        if len(body)>5000 and 'gzip' in self.headers.get('Accept-Encoding','') and mime!='image/png':
-            body = gzip.compress(body,compresslevel=2)
-            self.send_header('Content-Encoding','gzip')
+        if len(body)>5000 and mime!='image/png':
+            self.send_header('Vary','Accept-Encoding')
+            if 'gzip' in self.headers.get('Accept-Encoding',''):
+                body = gzip.compress(body,compresslevel=2)
+                self.send_header('Content-Encoding','gzip')
         self.send_header('Content-Type',mime+('; charset=utf-8' if not mime.startswith('image/') else ''))
         self.send_header('Content-Length',str(len(body)))
         self.send_header('Cache-Control','public, max-age=86400' if mime=='image/png' else 'no-store')
@@ -228,8 +880,57 @@ class Handler(BaseHTTPRequestHandler):
         origin_ok = origin == 'http://' + host or (
             getattr(self.server, 'allow_tailscale', False) and origin == 'https://' + host and host.endswith('.ts.net')
         )
-        if (self.path!='/api/import' or not self.allowed() or self.headers.get('X-Goldvein-Import')!='1'
-                or not origin_ok):
+        if not self.allowed() or not origin_ok:
+            return self.send_error(403)
+        if self.path in ('/api/char/analyze', '/api/char/assistant'):
+            if self.headers.get('X-Goldvein-Prefs') != '1':
+                return self.send_error(403)
+            size = self.headers.get('Content-Length', '')
+            if not re.fullmatch(r'[0-9]{1,8}', size) or not 0 < int(size) <= 2*1024**2:
+                return self.send_error(413)
+            try:
+                self.connection.settimeout(30)
+                raw = self.rfile.read(int(size))
+                if len(raw) != int(size):
+                    return self.send_error(400)
+                body = json.loads(raw.decode('utf-8'))
+                if not isinstance(body, dict):
+                    raise ValueError('请求体格式无效')
+                res = (self.server.terminal.char_assistant(body)
+                       if self.path == '/api/char/assistant'
+                       else self.server.terminal.analyze_character(body))
+                return self.respond(json.dumps(res, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode())
+            except (ConnectionError, TimeoutError):
+                return
+            except (UnicodeDecodeError, ValueError, KeyError, TypeError, OverflowError) as e:
+                return self.respond(json.dumps(dict(error=str(e) or '角色数据解析失败'), ensure_ascii=False).encode(), code=400)
+            except Exception:
+                traceback.print_exc()
+                return self.respond(b'{"error":"char analysis failed"}', code=500)
+        if self.path == '/api/prefs':
+            if self.headers.get('X-Goldvein-Prefs') != '1':
+                return self.send_error(403)
+            size = self.headers.get('Content-Length', '')
+            if not re.fullmatch(r'[0-9]{1,8}', size) or not 0 < int(size) <= 4*1024**2:
+                return self.send_error(413)
+            try:
+                self.connection.settimeout(30)
+                raw = self.rfile.read(int(size))
+                if len(raw) != int(size):
+                    return self.send_error(400)
+                body = json.loads(raw.decode('utf-8'))
+                if not isinstance(body, dict):
+                    raise ValueError('invalid payload')
+                rev = market.save_prefs(body.get('items'), body.get('mode', 'set'))
+                return self.respond(json.dumps(dict(rev=rev)).encode())
+            except (ConnectionError, TimeoutError):
+                return
+            except (UnicodeDecodeError, ValueError, KeyError, TypeError, OverflowError):
+                return self.respond(b'{"error":"invalid prefs"}', code=400)
+            except Exception:
+                traceback.print_exc()
+                return self.respond(b'{"error":"prefs failed"}', code=500)
+        if self.path!='/api/import' or self.headers.get('X-Goldvein-Import')!='1':
             return self.send_error(403)
         size=self.headers.get('Content-Length','')
         if not re.fullmatch(r'[0-9]{1,9}',size) or not 0<int(size)<=256*1024**2:
@@ -262,18 +963,43 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         url = urlsplit(self.path)
         icon = re.fullmatch(r'/icons/(\d{1,10}\.png)',url.path)
+        tex3d = re.fullmatch(r'/tex3d/(\d{1,10}\.png)',url.path)
+        zone_map = re.fullmatch(r'/maps/(\d{1,7})\.png', url.path)
         try:
+            if zone_map:
+                file = atlas.zone_png(self.server.terminal.wow3d_engine(), int(zone_map[1]))
+                if not file:
+                    return self.send_error(404)
+                return self.respond(file.read_bytes(), 'image/png')
             if url.path in ASSETS:
                 name,mime = ASSETS[url.path]
                 return self.respond((WEB/name).read_bytes(),mime)
             if icon:
-                file = BASE/'data'/'icons'/icon[1]
-                if not file.is_file():
+                fid = int(icon[1][:-4])
+                file = self.server.terminal.ensure_icon(fid)
+                if not file or not file.is_file():
                     return self.respond((WEB/'logo.svg').read_bytes(),'image/svg+xml')
                 return self.respond(file.read_bytes(),'image/png')
+            if tex3d:
+                fid = int(tex3d[1][:-4])
+                file = self.server.terminal.wow3d_engine().ensure_tex_png(fid)
+                if not file or not file.is_file():
+                    return self.send_error(404)
+                return self.respond(file.read_bytes(),'image/png')
+            if url.path == '/api/char/download-addon':
+                zbytes = self.server.terminal.build_addon_zip()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/zip')
+                self.send_header('Content-Disposition', 'attachment; filename="GoldveinSync.zip"')
+                self.send_header('Content-Length', str(len(zbytes)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(zbytes)
+                return
             if not url.path.startswith('/api/'):
                 return self.send_error(404)
-            response = self.server.terminal.route(url.path,dict(parse_qsl(url.query,max_num_fields=28)))
+            response = self.server.terminal.route(url.path,dict(parse_qsl(url.query,max_num_fields=40)))
             self.respond(json.dumps(response,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode())
         except (ValueError,KeyError,OverflowError):
             self.respond(b'{"error":"invalid request"}',code=400)

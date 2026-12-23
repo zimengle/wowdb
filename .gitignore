@@ -1,12 +1,31 @@
+# 本地行情、导入导出文件和游戏存档
 /data/
 /Exports/
 /Inbox/
 /backups/
+SavedVariables/
+ForeverAH.lua
+*.lua.bak
+/GoldveinSync.lua
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+
+# 仅保留运行所需的 wowdb 后端源码
 /vendor/*
 !/vendor/wowdb/
 /vendor/wowdb/*
 !/vendor/wowdb/backend/
 /vendor/wowdb/backend/*
 !/vendor/wowdb/backend/*.py
+
+# Python 环境、缓存和本地配置
 __pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.env
+.env.*
+!.env.example
 *.log

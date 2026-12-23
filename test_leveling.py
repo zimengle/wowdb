@@ -1,6 +1,7 @@
 """python -m unittest -v test_leveling (no writes to production files)."""
 import json
 import unittest
+from unittest.mock import patch
 
 import leveling
 import market
@@ -8,6 +9,47 @@ import server
 
 
 class LevelingTests(unittest.TestCase):
+    def test_budget_replans_before_shortening_and_prices_exact_prefix(self):
+        with patch.object(leveling.Catalog, '_load'):
+            cat = leveling.Catalog()
+        cat.available = True
+        for sid, mat in [(1, 101), (2, 102)]:
+            rec = dict(spell=sid, name=str(sid), kind='item', output=200 + sid, yieldMin=1,
+                       learnedAt=1, yellow=20, green=30, grey=40, cd=0, mats=[(mat, 1)],
+                       tools=['skinning_knife'], rodReq=0, station='', spec=0, enchantSlot='', isNew=False)
+            cat.recipes_by_prof['leatherworking'].append(rec)
+            cat.recipes_by_spell[sid] = rec
+            cat.learning[sid] = dict(routes=[dict(kind='autoGrant')])
+        # First recipe resells for more than its cost but requires much more capital.
+        cat.item_sell = lambda iid, book: 120 if iid == 201 else 5
+        offers = {101: (1, 100), 102: (3, 60), 7005: (1, 10)}
+
+        def plan(limit, **opts):
+            return leveling.plan_profession(cat, {}, offers, {}, 'leatherworking',
+                                             dict(target=11, maxGross=limit, **opts))
+
+        base = plan(0)
+        self.assertEqual(base['totals']['gross'], 1010)
+        self.assertLess(base['totals']['net'], 0)
+        self.assertEqual(plan(1010), base | dict(maxGross=1010))
+        fit = plan(250)
+        self.assertEqual(fit['steps'][0]['spell'], 2)
+        self.assertEqual(fit['target'], 11)
+        self.assertEqual(fit['totals']['gross'], 250)
+        self.assertEqual(fit['totals']['recovery'], 50)
+        part = plan(249)
+        self.assertEqual((part['target'], part['requestedTarget']), (10, 11))
+        self.assertEqual(part['totals']['gross'], 190)
+        self.assertEqual(part['shopping'][0]['buy'], 9)
+        self.assertEqual(part['outputs'][0]['produced'], 9)
+        self.assertEqual(plan(69)['steps'], [])
+        self.assertEqual(plan(69)['totals']['gross'], 0)
+        cat.guides['leatherworking'] = dict(steps=[{'kind': 'craft', 'spellID': 1, 'from': 1, 'to': 11}])
+        guide = plan(250, routeMode='guide')
+        self.assertEqual(guide['target'], 3)
+        self.assertEqual(guide['steps'][0]['spell'], 1)
+        self.assertIsNone(guide['compare'])
+
     def test_lua_parser(self):
         val, _ = leveling.parse_lua('{ a = 1, [2] = "hi\\n!", list = { 10, 20, -3.5 }, empty = _E, ok = true }')
         self.assertEqual(val, {'a': 1, 2: 'hi\n!', 'list': [10, 20, -3.5], 'empty': {}, 'ok': True})
@@ -29,7 +71,7 @@ class LevelingTests(unittest.TestCase):
 
     @unittest.skipUnless(market.DB.exists() and market.PROF.is_dir() and market.HISTORY.exists(), 'needs local data')
     def test_all_professions_and_routes(self):
-        term = server.Terminal()
+        term = server.Terminal(refresh=False)
         scans = market.scans()
         if not scans:
             self.skipTest('no scans')
@@ -38,6 +80,16 @@ class LevelingTests(unittest.TestCase):
         ov = term.route('/api/leveling-overview', base)
         self.assertTrue(ov['available'])
         self.assertEqual(len(ov['items']), 13)
+        limited = dict(base, maxGross='500000')
+        cards = term.route('/api/leveling-overview', limited)['items']
+        for card in cards:
+            if card['category'] == 'gather':
+                continue
+            self.assertLessEqual(card['gross'], 500000)
+            detail = term.route('/api/leveling', dict(limited, slug=card['slug']))
+            self.assertEqual(detail['maxGross'], 500000)
+            self.assertEqual(detail['target'], card['target'])
+            self.assertEqual(detail['totals']['gross'], card['gross'])
         json.dumps(ov, ensure_ascii=False, allow_nan=False)
         for slug, _, cat_kind, _, _ in leveling.PROF_META:
             res = term.route('/api/leveling', {**base, 'slug': slug, 'faction': 'A'})

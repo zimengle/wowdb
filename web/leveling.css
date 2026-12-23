@@ -3,6 +3,9 @@ nav{gap:clamp(10px,1.8vw,32px)}
 .lvl-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:16px 20px;margin-bottom:18px}
 .lvl-bar label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 .lvl-bar input[type=number]{width:76px;height:36px}
+.lvl-bar #lvlBudget{width:112px}
+.lvl-budget-note{margin-bottom:14px}
+.lvl-partial summary{margin:18px 0 10px;color:var(--gold);cursor:pointer}
 .lvl-bar select{height:36px}
 .lvl-bar .lvl-end{margin-left:auto;display:flex;gap:8px;align-items:center}
 .lvl-grp{margin:18px 0 10px;font-size:13px;color:var(--gold);letter-spacing:.6px;font-weight:600}
@@ -39,6 +42,12 @@ nav{gap:clamp(10px,1.8vw,32px)}
 .lvl-mats{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .lvl-chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 8px;border-radius:6px;background:#171f2b;border:1px solid #283344;color:#cbd5e1}
 .lvl-chip.reuse{border-color:#2e564a;color:#93e3c9}
+.lvl-link{height:auto;max-width:100%;white-space:normal;text-align:left;cursor:pointer}
+.lvl-sname .lvl-link{font:inherit;color:inherit}
+.lvl-link .articon{pointer-events:none}
+.lvl-chip .articon.mini{width:18px;height:18px;border-radius:4px}
+.lvl-link:hover,.lvl-link:focus-visible{color:var(--gold);border-color:var(--gold)}
+.lvl-sh-l>div{min-width:0}
 .lvl-step details{margin-top:9px;font-size:12px;color:var(--muted)}
 .lvl-step summary{cursor:pointer}
 .lvl-side{padding:18px 20px}
@@ -56,4 +65,9 @@ nav{gap:clamp(10px,1.8vw,32px)}
 .lvl-zone{font-size:12px;padding:2px 8px;border-radius:5px;background:#1a2433;color:#c2d0e4}
 .lvl-zone.ally{border-left:2px solid #579df8}.lvl-zone.horde{border-left:2px solid #f18c84}
 @media(max-width:900px){.lvl-kpis{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:600px){.lvl-bar .lvl-end{margin-left:0;width:100%}.lvl-grid{grid-template-columns:1fr}}
+@media(max-width:600px){
+  .lvl-bar .lvl-end{margin-left:0;width:100%}
+  .lvl-grid{grid-template-columns:1fr}
+  .lvl-sh-l{flex-basis:100%}
+  .lvl-step .lvl-scost{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;white-space:normal;text-align:left}
+}
