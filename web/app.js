@@ -356,12 +356,73 @@ async function api(route,params={}){
   return resp.json();
 }
 const marketName = m=>[m.ruleset,m.faction==='Horde'?'部落':m.faction==='Alliance'?'联盟':m.faction,m.realm].filter(Boolean).join(' · ');
+let dbBusy=false, dbError='', dbChanged=false;
+function showDbStatus(){
+  if(!state)return;
+  const client=state.clientVersion, version=state.origin.version;
+  const mismatch=client&&client!==version;
+  const oldScan=snap?.build&&version&&!version.endsWith('.'+snap.build);
+  let message='',action='';
+  if(dbBusy){
+    message='正在从本机客户端提取物品和法术，校验完成后将自动刷新页面。';
+    action='同步中…';
+  }else if(dbChanged){
+    message='静态库已在其他页面更新，请刷新后查看最新计算结果。';
+    action='刷新页面';
+  }else if(dbError){
+    message=dbError;action='重试同步';
+  }else if(mismatch){
+    message=`客户端 ${client} 与静态库 ${version||'未知版本'} 不一致。同步后将重新核对价格，保留所有拍卖快照。`;
+    action='同步静态库';
+  }else if(oldScan){
+    message=`所选快照来自构建 ${snap.build}，静态库版本为 ${version}。请切换到对应版本的快照，或在游戏中重新扫描拍卖行。`;
+  }
+  $('dbNotice').hidden=!message;
+  $('dbNotice').classList.toggle('busy',dbBusy);
+  $('dbMessage').textContent=message;
+  $('syncDb').hidden=!action;
+  $('syncDb').disabled=dbBusy;
+  $('syncDb').innerHTML=icon('sync')+action;
+  const manual=$('manualSyncDb');
+  if(manual)manual.disabled=dbBusy;
+}
+function reloadCatalog(version){
+  try{
+    sessionStorage.setItem('gv-db-reload',JSON.stringify({version,key:snap?.key,ts:snap?.observedAt}));
+  }catch{}
+  location.reload();
+}
+async function syncDatabase(){
+  if(dbBusy)return;
+  if($('modal').open)$('modal').close();
+  if(dbChanged){reloadCatalog();return}
+  dbBusy=true;dbError='';showDbStatus();
+  try{
+    const resp=await fetch('/api/sync-db',{method:'POST',headers:{'X-Goldvein-Sync':'1'}});
+    const result=await resp.json();
+    if(!resp.ok||!result.version)throw Error(result.error||'同步失败，请检查本机客户端。');
+    reloadCatalog(result.version);
+  }catch(e){
+    dbError=e instanceof TypeError||e instanceof SyntaxError?'未收到同步结果，请检查本地服务并刷新页面。':e.message;
+    dbBusy=false;showDbStatus();
+  }
+}
+$('syncDb').onclick=syncDatabase;
 async function load(force=false){
   $('sync').disabled=true;
   try{
     const prev=snap;
     const pinned=!force&&prev&&state.scans.find(m=>m.key===prev.key)?.observedAt!==prev.observedAt;
-    state=await api(force?'sync':'state');
+    const next=await api(force?'sync':'state');
+    if(state&&state.dbRevision!==next.dbRevision){dbChanged=true;showDbStatus();return}
+    state=next;
+    let restored;
+    try{
+      restored=JSON.parse(sessionStorage.getItem('gv-db-reload'));
+      sessionStorage.removeItem('gv-db-reload');
+    }catch{}
+    if(restored?.version&&restored.version===state.origin.version)toast('静态库已同步至 '+restored.version);
+    showDbStatus();
     if(pendingPrefs.size)await flushPrefs();
     await pullPrefs(!prefsBooted,false,false);
     prefsBooted=true;
@@ -374,7 +435,8 @@ async function load(force=false){
       return;
     }
     const newest=state.scans.find(m=>m.key===prev?.key)||state.scans[0];
-    snap=(pinned&&state.scans.find(m=>m.key===prev.key&&m.observedAt===prev.observedAt))||newest;
+    snap=(restored&&state.scans.find(m=>m.key===restored.key&&m.observedAt===restored.ts))||
+         (pinned&&state.scans.find(m=>m.key===prev.key&&m.observedAt===prev.observedAt))||newest;
     $('snapshot').innerHTML=state.scans.map((m,i)=>opt(i,marketName(m)+'   '+fmt(m.observedAt,true),m===snap)).join('');
     await analyze();
     if(force)toast(state.added?'已导入 '+state.added+' 份快照':'已核对磁盘，暂无更新的完整快照');
@@ -383,6 +445,7 @@ async function load(force=false){
 }
 const args=()=>({key:snap.key,ts:snap.observedAt});
 async function analyze(preserve=true){
+  showDbStatus();
   const id=++request;
   const q={...args(),...cfg};
   const isComboReq=page==='radar'&&kind==='combo';
@@ -392,8 +455,8 @@ async function analyze(preserve=true){
   data=resp;items=Object.fromEntries(data.items.map(r=>[r.id,r]));
   combo=data.portfolio||null;
   comboKey=snap?`${snap.key}:${snap.observedAt}:${isComboReq?prof:''}:${isComboReq?(comboGear?1:0):1}:${JSON.stringify(cfg)}`:'';
-  $('notice').hidden=!state.notes.length && (!state.origin.version || state.origin.version.endsWith('.'+snap.build));
-  $('notice').textContent=state.notes.join(' · ')||'客户端与静态数据库版本不一致，请重新提取 wowdb 后再核对价格。';
+  $('notice').hidden=!state.notes.length;
+  $('notice').textContent=state.notes.join(' · ');
   if(!preserve){pg=1;sel=null;chart='levels';pendingSelKey=''}
   else if(!pendingSelKey&&sel){pendingSelKey=selKeyOf(sel)}
   render();
@@ -1099,7 +1162,9 @@ function params(){
 function sourceInfo(){
   if(!state)return;
   dialog('数据与计算口径',`<p>金脉使用 zimengle/wowdb 的解析工具，从本机无限服客户端的 CASC 数据中提取物品和法术表。拍卖挂单来自 ForeverAH 扫描。</p>
-    ${line('无限服客户端',esc(state.origin.version||'外部数据库'))}
+    ${line('无限服客户端',esc(state.clientVersion||'未检测到'))}
+    ${line('静态库版本',esc(state.origin.version||'外部数据库'))}
+    <div class="actions"><button id="manualSyncDb" ${dbBusy?'disabled':''}>${icon('sync')} ${dbChanged?'刷新页面':'同步静态库'}</button><small>从本机客户端重新提取，保留行情和设置。</small></div>
     ${line('wowdb 物品 / 制作记录',count(state.items)+' / '+count(state.spells))}
     ${line('已核对配方',count(state.recipes))}
     ${line('已入库快照',count(state.scans.length))}
@@ -1119,6 +1184,7 @@ function sourceInfo(){
     <p>时间成本按实操全流程估算（单笔基础耗时 + 按采购种类与估测挂单数买料/收信 + 按专业与品类的制作/子制作读条 + 按背包格数上架/流拍重挂或卖店及超格往返）。带冷却时间的配方按 max(实操耗时, 冷却周期) 计算折合时薪，时间成本仍按单次实操耗时扣减。设为 0 金/小时时仅展示耗时与折合时薪；大于 0 时直接扣减为扣时净利并参与批次截断、自制取舍、排序与组合分配。</p>
     <p>图表展示至少前 3 档并覆盖约 95% 在售量，展开档位可查看全部报价。风险标签仅反映压测、挂单厚度和历史样本，不能预测成交。</p>
     <p>采集新价格时，在游戏中打开拍卖行，输入 /fah，等完成后 /reload。只要本地服务运行，关闭网页后也能自动导入。</p></section>`);
+  $('manualSyncDb').onclick=syncDatabase;
   $('exportPrefs').onclick=async()=>{
     try{
       const res=await api('prefs');
@@ -1405,10 +1471,12 @@ async function boot(){
 if(document.readyState==='complete')boot();
 else document.addEventListener('DOMContentLoaded',boot,{once:true});
 setInterval(async()=>{
-  if(!state||$('modal').open||$('sync').disabled)return;
+  if(!state||$('modal').open||$('sync').disabled||dbBusy)return;
   if(snap)updateAge();
   try{
     const fresh=await api('state');
+    if(fresh.dbRevision!==state.dbRevision){dbChanged=true;showDbStatus();return}
+    if(fresh.clientVersion!==state.clientVersion){state.clientVersion=fresh.clientVersion;showDbStatus()}
     if(pendingPrefs.size)await flushPrefs();
     const head=s=>s?.[0]?s[0].key+':'+s[0].observedAt:'';
     if(fresh.scans.length!==state.scans.length||head(fresh.scans)!==head(state.scans)||fresh.notes.join()!==state.notes.join()){

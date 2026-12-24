@@ -1,0 +1,4 @@
+aarch64-apple-darwin d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8 https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz
+x86_64-apple-darwin f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0 https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-apple-darwin-install_only_stripped.tar.gz
+x86_64-pc-windows-msvc 8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932 https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
+aarch64-pc-windows-msvc 5c4f730b340221d5513ca9f6490d85e987b7ea295287534bd03a5b4712e0b6db https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-pc-windows-msvc-install_only_stripped.tar.gz

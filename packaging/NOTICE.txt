@@ -1,0 +1,17 @@
+Goldvein / 金脉  ·  https://github.com/zimengle/wowdb
+
+Each portable archive contains unmodified CPython 3.13.18 install-only runtime archives
+from Astral's python-build-standalone release 20261215. Sources and SHA-256 digests are
+listed in packaging/runtimes.txt. Python and third-party license texts are included
+inside the runtime archives, including Python's LICENSE.txt and bundled package notices.
+https://github.com/astral-sh/python-build-standalone/releases/tag/20261215
+https://www.python.org/downloads/source/
+
+npc_displays.json contains an adapted NPC display identifier index from Efficient Games,
+EG Link wowf, merged by build and ordered by appearance frequency.
+https://efficient.games/
+https://github.com/JIVESCORP/eg-link-output-wowf
+CC BY 4.0  https://creativecommons.org/licenses/by/4.0/
+
+World of Warcraft is a trademark of Blizzard Entertainment. This project is unofficial.
+Game archives, client databases, textures, user settings and game saves are not distributed.

@@ -11,8 +11,19 @@ from paths import BASE, DB, ROOT
 REV = '5406c853fc91fb89e6ca96f70317ac36c560ccd5'
 
 
-def build(repo, root):
-    sys.path.insert(0, str(repo.resolve()))
+def installed_version(root):
+    """Read the same wowf entry as CASCStorage, without opening the archives."""
+    try:
+        from vendor.wowdb.backend.detector import parse_build_info
+        builds = parse_build_info(root / '.build.info')
+    except (ImportError, OSError):
+        return ''
+    return next((b['version'] for b in builds if b['product'] == 'wowf'), '')
+
+
+def build(repo, root, target=DB):
+    if str(repo.resolve()) not in sys.path:
+        sys.path.insert(0, str(repo.resolve()))
     from backend.casc_reader import CASCStorage
     from backend.db2_parser import parse_wdc_db2, map_items_tables, map_spells_and_recipes
     from backend.schema import DB2_FILE_DATA_IDS, SECTION_DB2_FILES
@@ -39,8 +50,8 @@ def build(repo, root):
     print(len(items), 'items', len(spells), 'spells', valid, 'crafts')
     if not (valid and items):
         raise ValueError('提取失败，保留原数据库')
-    DB.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=DB.parent) as temp:
+    target.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         path = Path(temp) / DB.name
         export_sqlite(Path(temp), dict(items=items, spells=spells), ['items', 'spells'])
         db = sqlite3.connect(path)
@@ -50,8 +61,8 @@ def build(repo, root):
             db.execute('CREATE TABLE origin (product TEXT, version TEXT, upstream TEXT)')
             db.execute("INSERT INTO origin VALUES ('wowf',?,?)", (casc.active_build.get('version'), REV))
         db.close()
-        path.replace(DB)
-    print(DB)
+        path.replace(target)
+    print(target)
 
 
 if __name__ == '__main__':

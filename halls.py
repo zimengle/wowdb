@@ -1550,7 +1550,8 @@ class Halls:
         with self._lock:
             if self._data is not None:
                 return self._data
-            need_build = not self.path.is_file()
+            need_build = not self.path.is_file() or (
+                enc.DB.is_file() and enc.DB.stat().st_mtime_ns > self.path.stat().st_mtime_ns)
             data = None
             if not need_build:
                 try:

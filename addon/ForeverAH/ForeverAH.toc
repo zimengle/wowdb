@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: ForeverAH |cffffcc66无限拍卖快照|r
+## Notes-zhCN: 手动扫描当前拍卖行，保存逐条挂单、物品资料和价格统计。输入 /fah help 查看命令。
+## Notes: Full auction snapshots and item prices. Type /fah help.
+## Category-zhCN: 拍卖
+## Category: Auctions
+## Version: 1.0.0
+## OptionalDeps: Auctionator
+## SavedVariables: ForeverAHDB
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+
+Snapshot.lua
+ForeverAH.lua
+Panel.lua

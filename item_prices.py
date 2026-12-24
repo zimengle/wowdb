@@ -52,10 +52,10 @@ def base_no_vendor_ids(records):
             if len(fields) > 1 and isinstance(fields[1], (bytes, bytearray)) and _no_value(fields[1])}
 
 
-def _base_ids():
+def _base_ids(path=DB):
     # New exports include the flag for use without access to the game directory.
-    if DB.is_file():
-        with closing(sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True)) as db:
+    if path.is_file():
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='no_vendor_value'").fetchone():
                 return {iid for iid, in db.execute('SELECT item_id FROM no_vendor_value')}
 
@@ -82,8 +82,8 @@ def _base_ids():
 
 
 @lru_cache(maxsize=1)
-def no_vendor_ids():
-    ids = _base_ids()
+def no_vendor_ids(path=DB):
+    ids = _base_ids(path)
     overrides = {}
     for table, iid, state, blob in dbc_records():
         if table != ITEM_SPARSE_HASH:

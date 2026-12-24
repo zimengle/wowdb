@@ -129,6 +129,12 @@ tr.selected:hover{background:#2b2925}
 .subhead{margin-top:14px;padding-top:10px;border-top:1px dashed var(--edge);font-size:12px;color:var(--gold);letter-spacing:.3px}
 .note,#notice{background:#26241f;color:#dcb682;border:1px solid #443927;border-radius:7px;font-size:12px;align-items:flex-start;gap:8px;padding:11px 12px;line-height:1.65;margin-top:15px}
 #notice{margin:0 0 17px}
+#dbNotice{margin:0 0 17px;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:13px}
+#dbNotice button{height:32px;font-size:13px}
+#dbNotice span{flex:1 1 240px}
+#dbNotice.busy svg{animation:syncSpin 1.4s linear infinite}
+@keyframes syncSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#dbNotice.busy svg{animation:none}}
 .actions{margin-top:17px;gap:10px}
 .actions button{flex:1}
 #detail details{margin:15px 0 0;font-size:13px;color:var(--muted);max-height:295px;overflow:auto;padding-right:3px}

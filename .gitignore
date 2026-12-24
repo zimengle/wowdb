@@ -29,3 +29,9 @@ __pycache__/
 .env.*
 !.env.example
 *.log
+
+# 便携发布包和构建依赖
+/dist/
+/.build-cache/
+.DS_Store
+!addon/ForeverAH/ForeverAH.lua

@@ -2783,7 +2783,8 @@ class Encyclopedia:
         with self._lock:
             if self._ready and self.path.is_file():
                 return
-            need_build = not self.path.is_file()
+            need_build = not self.path.is_file() or (
+                DB.is_file() and DB.stat().st_mtime_ns > self.path.stat().st_mtime_ns)
             if not need_build:
                 try:
                     with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as c:

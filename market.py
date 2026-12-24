@@ -75,10 +75,11 @@ def initialize():
         """)
 
 
-def game_catalog():
-    if not DB.is_file():
+def game_catalog(path=None):
+    path = path or DB
+    if not path.is_file():
         raise FileNotFoundError('缺少 wow_full_database.db，请先运行 build_db.py')
-    with closing(sqlite3.connect(DB.as_uri()+'?mode=ro', uri=True)) as db:
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute('pragma trusted_schema=off')
         origin = dict(db.execute('select * from origin').fetchone()) if db.execute(
@@ -95,7 +96,7 @@ def game_catalog():
             from spells where crafted_item_id>0 and reagents_json!='[]' and lower(source) not like '%sample%'""")}
     if not items or not spells:
         raise ValueError('静态库缺少实测物品或配方，已排除样例数据')
-    for iid in no_vendor_ids() & items.keys():
+    for iid in no_vendor_ids(path) & items.keys():
         items[iid]['sell_price_copper'] = 0
     return items, spells, origin
 

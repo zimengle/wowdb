@@ -22,12 +22,14 @@ import webbrowser
 import zipfile
 
 import assistant
+import build_db
 import character
 import encyclopedia
 import raid_guides
 import engine
 import halls
 import importer
+import item_prices
 import leveling
 import market
 import wow3d
@@ -179,9 +181,10 @@ def _blp2_to_png(raw: bytes) -> bytes | None:
 
 
 class Terminal:
-    def __init__(self,refresh=True):
+    def __init__(self,refresh=True,db_path=DB):
         market.initialize()
-        self.items, self.spells, self.origin = market.game_catalog()
+        self.items, self.spells, self.origin = market.game_catalog(db_path)
+        self.db_revision = str(db_path.stat().st_mtime_ns)
         self.recipes, self.vendors = market.recipes_and_vendors(self.items,self.spells)
         self._subcrafts_by_out = engine._index_subcrafts(self.recipes)
         self._recipes_by_spell = {r['spell']: r for r in self.recipes}
@@ -535,6 +538,7 @@ class Terminal:
                          history=str(market.HISTORY),inbox=str(importer.INBOX),exports=str(importer.EXPORTS),
                          archives=str(market.HISTORY.parent/'archives'))
             return dict(scans=scans,added=added,notes=self.notes,origin=self.origin,items=len(self.items),
+                        clientVersion=build_db.installed_version(ROOT),dbRevision=self.db_revision,
                         spells=len(self.spells),recipes=len(self.recipes),defaults=engine.DEFAULTS,
                         watchlistMeta=self.watchlist_meta,paths=paths,prefsRev=market.prefs_rev(),
                         launcher='Start.cmd' if os.name == 'nt' else 'Start.command')
@@ -643,7 +647,8 @@ class Terminal:
                 version='1.0.1',
                 sourceDir=str(BASE / 'addon' / 'GoldveinSync'),
                 targetDir=str(CLIENT / 'Interface' / 'AddOns' / 'GoldveinSync'),
-                installScript=str(BASE / 'addon' / 'install_addon.ps1') if os.name == 'nt' else None,
+                installScript=str(BASE / 'addon' / 'install_addon.ps1')
+                if os.name == 'nt' and (BASE / 'addon' / 'install_addon.ps1').is_file() else None,
                 downloadUrl='/api/char/download-addon',
             )
         if path == '/api/tooltip':
@@ -885,6 +890,21 @@ class Handler(BaseHTTPRequestHandler):
         )
         if not self.allowed() or not origin_ok:
             return self.send_error(403)
+        if self.path == '/api/sync-db':
+            if self.headers.get('X-Goldvein-Sync') != '1':
+                return self.send_error(403)
+            if self.headers.get('Content-Length', '0') != '0' or self.headers.get('Transfer-Encoding'):
+                return self.send_error(400)
+            if not self.server.db_lock.acquire(blocking=False):
+                return self.respond(json.dumps(dict(error='静态库正在同步，请稍后刷新页面。')).encode(), code=409)
+            try:
+                result = self.server.sync_database()
+            except Exception as exc:
+                traceback.print_exc()
+                return self.respond(json.dumps(dict(error=f'同步失败，已保留原静态库。{exc}')).encode(), code=500)
+            finally:
+                self.server.db_lock.release()
+            return self.respond(json.dumps(result).encode())
         if self.path in ('/api/char/analyze', '/api/char/assistant'):
             if self.headers.get('X-Goldvein-Prefs') != '1':
                 return self.send_error(403)
@@ -1020,9 +1040,35 @@ class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = os.name!='nt'
 
     def server_bind(self):
+        self.db_lock = threading.Lock()
         if os.name=='nt':
             self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
         super().server_bind()
+
+    def sync_database(self):
+        version = build_db.installed_version(ROOT)
+        if not version:
+            raise ValueError('未找到无限服版本，请检查游戏安装目录。')
+        # Prepare a fresh catalog and empty analysis caches before switching live requests.
+        with tempfile.TemporaryDirectory(dir=DB.parent) as tmp:
+            staged = Path(tmp) / DB.name
+            build_db.build(BASE / 'vendor' / 'wowdb', ROOT, staged)
+            fresh = Terminal(refresh=False, db_path=staged)
+            if fresh.origin.get('version') != version or build_db.installed_version(ROOT) != version:
+                raise ValueError('客户端版本发生变化，请等待战网更新完成后重试。')
+            old = self.terminal
+            with old.lock:
+                fresh.lock, fresh.monitor, fresh.notes = old.lock, old.monitor, old.notes
+                fresh.worker.start()
+                try:
+                    staged.replace(DB)
+                except OSError:
+                    fresh.stop.set()
+                    raise
+                item_prices.no_vendor_ids.cache_clear()
+                old.stop.set()
+                self.terminal = fresh
+        return dict(version=version, dbRevision=fresh.db_revision)
 
 
 def main():
@@ -1056,8 +1102,9 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        server.terminal.stop.set()
-        server.terminal.worker.join()
+        with server.db_lock:
+            server.terminal.stop.set()
+            server.terminal.worker.join()
         server.server_close()
 
 

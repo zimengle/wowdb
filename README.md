@@ -2,7 +2,22 @@
 
 在本机连接 ForeverAH、[zimengle/wowdb](https://github.com/zimengle/wowdb/tree/5406c853fc91fb89e6ca96f70317ac36c560ccd5) 和已安装的 DungeonsForeverProf 专业资料。覆盖制作出售、低价买入卖给 NPC、清掉低价档后重新上架三类方案。所有金额都是游戏币。平台只读游戏存档，不执行交易，也不向外上传数据。
 
-## 开始使用
+## 给朋友制作离线包
+
+在源码目录双击 `Build.command`（Mac）或 `Build.cmd`（Windows）。任一平台都生成两个完整的 ZIP 和 `dist/SHA256SUMS.txt`。首次构建会从 GitHub 下载四份固定版本的便携 Python，约 90 MB，按 `packaging/runtimes.txt` 校验后缓存在 `.build-cache/`。缓存齐全时可离线构建。构建机无需安装魔兽、Python 或 Git。
+
+| 发给朋友的文件 | 双击部署及日常启动 | 可选插件安装 |
+| --- | --- | --- |
+| `dist/Goldvein-macOS.zip`（Apple Silicon、Intel） | `Start.command` | `Install-Addons.command` |
+| `dist/Goldvein-Windows.zip`（x64、ARM64） | `Start.cmd` | `Install-Addons.cmd` |
+
+朋友将 ZIP 完整解压到可写目录，在 Goldvein 文件夹双击启动即可。发布包按处理器选择内置 Python，自动识别游戏位置，从本机无限服读取数据并打开浏览器。若没找到，请将游戏文件夹拖进启动窗口并回车。使用系统自带的 tar 等工具，Windows 建议使用更新过的 Windows 10 / 11，解压路径尽量短。发布包未签名，首次运行可能收到系统安全提示。请先核实来源和校验值。
+
+朋友版默认仅监听本机，正常启动不会写游戏目录。可选插件安装器只复制缺少的 ForeverAH 和 GoldveinSync，不覆盖现有目录。DungeonsForeverProf、QuestieDB、DungeonsForever、GearInsight_Forever 等需单独安装。没有这些资料时部分功能受限。
+
+只分享 `dist` 中的原始 ZIP。构建器按文件清单打包，排除存档、数据库、行情、缓存和本机配置。运行后个人数据在 `Goldvein/app/data` 中，换包时先停止服务并备份这个目录，再复制到新版 `app/` 下。发布包内的「使用说明.txt」可直接发给朋友。
+
+## 从源码开始使用
 
 ### macOS
 
@@ -10,7 +25,7 @@
 
 双击 `Start.command` 启动。首次启动会从本机无限服客户端建立静态库，然后打开浏览器。没有拍卖快照时首页会显示数据库，仍可查询物品、任务和配装。服务只监听本机，保持终端窗口打开即可自动导入。按 Control+C 停止，重启电脑后再双击启动。
 
-也可以在项目目录按需运行以下命令。游戏更新后，先停止服务，运行 `python3 build_db.py` 重新提取静态库，再启动交易台。
+也可以在项目目录按需运行以下命令。游戏更新后，在网页的「数据源」里点「同步静态库」即可，无需重启服务。
 
 ```sh
 ./Start.command             # 启动服务并打开网页
@@ -89,7 +104,11 @@ Get-NetTCPConnection -LocalPort 18765 -State Listen | Select-Object LocalAddress
 
 ### 更新静态库或移植
 
-游戏更新后，在本目录运行以下命令。重建只替换提取成功的静态库，保留原行情历史。完成后重启服务。
+游戏更新后，网页会比较本机无限服客户端和静态库的版本。点击版本提示旁的「同步静态库」，也可随时从右上角「数据源」进入。服务在临时目录提取物品和法术，校验成功后切换到新库，页面自动刷新并重新计算所选快照。首次使用百科或配装时会重新生成相关索引。提取失败或中途客户端版本改变时保留原库，等战网更新完成后即可重试。历史行情、归档和设置不受影响。
+
+「同步快照」只检查拍卖存档。如果提示所选快照与静态库版本不同，请切换到新快照，或在游戏中打开拍卖行，输入 `/fah`，等扫描完成后输入 `/reload`。
+
+如需通过命令行重建，请先停止服务，在本目录运行以下命令，完成后重启服务。
 
 ```powershell
 python -X utf8 build_db.py
