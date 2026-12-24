@@ -4,9 +4,28 @@
 
 ## 开始使用
 
-交易台独立安装在 `F:\goldvein`。双击 `Start.cmd` 启动网页，双击 `Export.cmd` 可另行导出 CSV 至 `Exports`。无需把此目录放回插件文件夹。
+### macOS
 
-1. 在本机打开 [交易台](http://127.0.0.1:18765/)。重启电脑后，双击此目录中的 `Start.cmd`。通过脚本启动的新服务在关闭命令行窗口后停止。
+默认读取 `/Applications/World of Warcraft` 下的 `Data` 和 `_forever_`。需要 Python 3.9 或更高版本，已在 Apple Silicon 和系统 Python 3.9.6 上验证。若缺少 `python3`，可在终端运行 `xcode-select --install` 安装命令行工具。
+
+双击 `Start.command` 启动。首次启动会从本机无限服客户端建立静态库，然后打开浏览器。没有拍卖快照时首页会显示数据库，仍可查询物品、任务和配装。服务只监听本机，保持终端窗口打开即可自动导入。按 Control+C 停止，重启电脑后再双击启动。
+
+也可以在项目目录按需运行以下命令。游戏更新后，先停止服务，运行 `python3 build_db.py` 重新提取静态库，再启动交易台。
+
+```sh
+./Start.command             # 启动服务并打开网页
+python3 server.py           # 已建库时可单独启动服务，不打开网页
+python3 importer.py         # 手动检查并导入已有快照
+python3 export.py           # 将最近的拍卖存档导出到 Exports
+```
+
+### Windows
+
+双击 `Start.cmd` 启动网页，双击 `Export.cmd` 可另行导出 CSV 至 `Exports`。无需把项目目录放进插件文件夹。
+
+### 首次扫描和使用
+
+1. 在本机打开 [交易台](http://127.0.0.1:18765/)，确认无限服插件列表中已启用 ForeverAH。
 2. 游戏里打开拍卖行，输入 `/fah`，完成后输入 `/reload`。首次使用新增的核价命令前也需要重载界面。
 3. 服务每 5 秒检查各账号的 `ForeverAH.lua` 和 `.bak`，文件稳定后自动入库。网页每 15 秒检查更新，也可点击「同步快照」立即核对。服务运行期间可以关闭网页。每轮扫描都需要在游戏中写盘，服务无法恢复已被覆盖且从未导入的快照。
 4. 在右上角调节单笔/组合预算、手续费、降价幅度、损耗、转卖风控、保管费/流拍次数、中间材料自制、单变体装备制作开关，以及**时间成本与实操耗时**参数。默认预算 100 金、手续费 5%、降价 15%、每件额外损耗 0 铜、最多制作 20 次（上限 500）、制作占在售量上限 5%、转卖占在售量上限 2%、转卖最低收益率 15%、单次保管费率 15%、预计流拍 0 次、时间成本 30 金/小时、单笔基础耗时 20 秒、买料/收信 8 秒/种、上架/卖店 4 秒/格。这些是试算假设，可按实际情况修改（将时间成本设为 0 金/小时可退回仅展示耗时与折合时薪）。
@@ -41,12 +60,12 @@
 
 ## 数据与维护
 
-所有程序、静态库、历史行情及图标均保存在交易台自己的目录中。默认从 `F:\World of Warcraft\_forever_\WTF\Account` 读取快照，从 `_forever_\Interface\AddOns\DungeonsForeverProf\Data` 读取专业资料。改装游戏目录时，可设置环境变量 `GOLDVEIN_WOW_ROOT` 为包含 `Data` 和 `_forever_` 的游戏安装目录，再重新启动服务。仅移动交易台时无需修改路径。关注、参数和交易记录仍保存在原浏览器中，请继续使用同一浏览器和 `http://127.0.0.1:18765/`。
+所有程序、静态库、历史行情及图标均保存在交易台自己的目录中。macOS 默认从 `/Applications/World of Warcraft/_forever_/WTF/Account`，Windows 默认从 `F:\World of Warcraft\_forever_\WTF\Account` 读取快照，从 `_forever_\Interface\AddOns\DungeonsForeverProf\Data` 读取专业资料。改装游戏目录时，可设置环境变量 `GOLDVEIN_WOW_ROOT` 为包含 `Data` 和 `_forever_` 的游戏安装目录，再重新启动服务。仅移动交易台时无需修改路径。关注、参数和交易记录仍保存在原浏览器中，请继续使用同一浏览器和 `http://127.0.0.1:18765/`。
 
 - `data/wow_full_database.db` 由指定版本 wowdb 从本机 wowf 客户端提取 items 和 spells，另有 origin 记录版本。禁止样例兜底。已安装的 wowdb 读取模块位于 `vendor/wowdb/backend`，用于重建数据库，平台运行无需网络。
 - 无限服 1.60.1.71427 的原始配方映射存在专业 ID 为 0、部分产量偏差等情况。程序按法术 ID、成品 ID 与材料清单校验本机 `DungeonsForeverProf/Data/Recipes`，读取其专业、技能、冷却、最低产量。移除专业资料可能导致制作方案缺失。物品名优先游戏缓存及数据库，最后尝试根据挂单显示名补充。缺名时保留物品 ID。
 - `data/markets.sqlite` 按市场键和服务器时间去重，保存压缩价格档位、物品变体和历史报价。首次数据中服务器名为空，因此这些快照以地区、规则集、阵营区分。不同市场不共用行情。未标记完整、数目不符、索引重复或总金额校验失败的快照不参与计算。存档、图标和本机依赖默认不进 Git。
-- 前端和后端均使用本机文件。Web 服务只监听 `127.0.0.1:18765`。如果在后台启动，以下命令可先核对进程，确认是此目录的服务后再用任务管理器结束对应 PID。
+- 前端和后端均使用本机文件。直接运行 `server.py` 或使用 `Start.command` 时只监听 `127.0.0.1:18765`。Windows 的 `Start.cmd` 和 `AutoImport.cmd` 会额外启用 Tailscale 访问。Windows 后台启动时，以下命令可先核对进程，确认是此目录的服务后再用任务管理器结束对应 PID。
 
 ```powershell
 Get-NetTCPConnection -LocalPort 18765 -State Listen | Select-Object LocalAddress, OwningProcess
@@ -77,4 +96,4 @@ python -X utf8 build_db.py
 python -m unittest -v test_terminal test_history
 ```
 
-若在新机器部署，可将上文指定版本的 wowdb 仓库放到 `vendor/wowdb`，或使用 `python build_db.py --repo "wowdb 仓库根目录"`。使用 Python 3.10 或更高版本。已生成的 SQLite 运行时仅用标准库。可选的 `build_icons.py` 需要 Pillow 和本机 wowdb 读取模块，从本机客户端按 FileDataID 建立私有图标缓存。没有对应图标时显示交易台标志。
+若在新机器部署，可将上文指定版本的 wowdb 仓库放到 `vendor/wowdb`，或使用 `python build_db.py --repo "wowdb 仓库根目录"`。使用 Python 3.9 或更高版本。已生成的 SQLite 运行时仅用标准库。可选的 `build_icons.py` 需要 Pillow 和本机 wowdb 读取模块，从本机客户端按 FileDataID 建立私有图标缓存。没有对应图标时显示交易台标志。

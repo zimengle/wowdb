@@ -1,9 +1,11 @@
 """Keep all application writes in Goldvein. Game paths are read-only sources."""
 import os
+import sys
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-ROOT = Path(os.environ.get('GOLDVEIN_WOW_ROOT') or r'F:\World of Warcraft').expanduser()
+DEFAULT_ROOT = '/Applications/World of Warcraft' if sys.platform == 'darwin' else r'F:\World of Warcraft'
+ROOT = Path(os.environ.get('GOLDVEIN_WOW_ROOT') or DEFAULT_ROOT).expanduser()
 if not ROOT.is_absolute():
     raise ValueError('GOLDVEIN_WOW_ROOT 必须指向游戏安装目录的绝对路径')
 

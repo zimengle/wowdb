@@ -366,9 +366,12 @@ async function load(force=false){
     await pullPrefs(!prefsBooted,false,false);
     prefsBooted=true;
     cfg={...state.defaults,...cfg};
+    $('snapshot').hidden=!state.scans.length;
     if(!state.scans.length){
       $('board').hidden=true;$('highlights').hidden=true;$('meta').textContent='等待首次扫描';
-      $('notice').hidden=false;$('notice').textContent='打开拍卖行，输入 /fah，完成后 /reload 写盘。也可在「导入管理」中批量导入已有存档。'+state.notes.join(' · ');return;
+      $('notice').hidden=false;$('notice').textContent='打开拍卖行，输入 /fah，完成后 /reload 写盘。也可在「导入管理」中批量导入已有存档。'+state.notes.join(' · ');
+      if(!location.hash){navigate('db',{push:false});syncHash('replace')}
+      return;
     }
     const newest=state.scans.find(m=>m.key===prev?.key)||state.scans[0];
     snap=(pinned&&state.scans.find(m=>m.key===prev.key&&m.observedAt===prev.observedAt))||newest;
@@ -435,17 +438,14 @@ function render(){
     else if(page==='char'&&typeof renderCharPage==='function')renderCharPage();
     return;
   }
-  if(!snap||!data)return;
   $('title').textContent=pages[page];
+  for(const id of ['db','gear','talents','char'])$(id).hidden=true;
+  if(!snap||!data)return;
   updateAge();
   $('highlights').hidden=page!=='radar';$('board').hidden=['book','review','trend','level','db','gear','talents','char'].includes(page);$('ledger').hidden=page!=='book';
   $('review').hidden=page!=='review';
   $('trend').hidden=page!=='trend';
   $('leveling').hidden=page!=='level';
-  $('db').hidden=true;
-  if($('gear'))$('gear').hidden=true;
-  if($('talents'))$('talents').hidden=true;
-  if($('char'))$('char').hidden=true;
   if(page==='trend'){renderTrend();return}
   if(page==='level'){renderLeveling();return}
   if(page==='review'){renderReview();return}
@@ -689,7 +689,7 @@ function applyHash(initial=false){
       }
     }
     lastAppliedHash=cur;
-    if(!initial&&(page==='db'||page==='gear'||page==='talents'||page==='char'||(snap&&data)))render();
+    if(!initial)render();
   }finally{applyingHash=false}
 }
 function onHashNav(){
@@ -1397,10 +1397,10 @@ $('filters').onchange=e=>{
   if(e.target.id==='cat')cat=e.target.value;
   pg=1;renderRows();syncHash('push');
 };
-function boot(){
+async function boot(){
   applyHash(true);
+  render();await load();
   if(!location.hash)syncHash('replace');
-  render();load();
 }
 if(document.readyState==='complete')boot();
 else document.addEventListener('DOMContentLoaded',boot,{once:true});

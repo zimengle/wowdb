@@ -1,4 +1,6 @@
 """Local-only Goldvein UI, archive ingestion and market watcher."""
+from __future__ import annotations
+
 import argparse
 from contextlib import closing
 from functools import lru_cache
@@ -534,7 +536,8 @@ class Terminal:
                          archives=str(market.HISTORY.parent/'archives'))
             return dict(scans=scans,added=added,notes=self.notes,origin=self.origin,items=len(self.items),
                         spells=len(self.spells),recipes=len(self.recipes),defaults=engine.DEFAULTS,
-                        watchlistMeta=self.watchlist_meta,paths=paths,prefsRev=market.prefs_rev())
+                        watchlistMeta=self.watchlist_meta,paths=paths,prefsRev=market.prefs_rev(),
+                        launcher='Start.cmd' if os.name == 'nt' else 'Start.command')
         if path == '/api/db/raids':
             return raid_guides.catalog(self.halls())
         if path == '/api/db/model':
@@ -640,7 +643,7 @@ class Terminal:
                 version='1.0.1',
                 sourceDir=str(BASE / 'addon' / 'GoldveinSync'),
                 targetDir=str(CLIENT / 'Interface' / 'AddOns' / 'GoldveinSync'),
-                installScript=str(BASE / 'addon' / 'install_addon.ps1'),
+                installScript=str(BASE / 'addon' / 'install_addon.ps1') if os.name == 'nt' else None,
                 downloadUrl='/api/char/download-addon',
             )
         if path == '/api/tooltip':

@@ -82,11 +82,7 @@ async function chFetchAddonInfo() {
     chAddonInfo = await api('char/addon-info');
   } catch {
     chAddonInfo = {
-      name: 'GoldveinSync',
-      version: '1.0.1',
-      sourceDir: 'f:\\goldvein\\addon\\GoldveinSync',
-      targetDir: 'F:\\World of Warcraft\\_forever_\\Interface\\AddOns\\GoldveinSync',
-      installScript: 'f:\\goldvein\\addon\\install_addon.ps1',
+      targetDir: '_forever_/Interface/AddOns/GoldveinSync',
       downloadUrl: '/api/char/download-addon',
     };
   }
@@ -393,8 +389,8 @@ function chRenderOnboarding() {
       <h2>导出你的无限服角色，开启全维度赚金 & 提升诊断</h2>
       <p>配套的 <b>GoldveinSync</b> 插件专为魔兽无限服 (1.60.1) 编写，纯原生 API 零依赖。一键把角色身上、背包、银行、邮箱、拍卖行、冷却 CD 与天赋打包为校验字符串导入金脉，系统即刻结合当前实时行情给出精准赚钱与配装建议。</p>
       <div class="ch-steps">
-        <div class="ch-step"><span class="ch-step-n">1</span><div><b>安装 GoldveinSync 插件</b><small>点击右上角「下载插件 (.zip)」解压到 <code>_forever_\Interface\AddOns\</code>，或切到「插件下载与导入」运行一键 PowerShell 安装脚本。</small></div></div>
-        <div class="ch-step"><span class="ch-step-n">2</span><div><b>游戏内输入 <code>/gv</code> 复制字符串</b><small>建议先打开一次银行、邮箱、拍卖行及各专业窗口（插件自动缓存全部数据），随后输入 <code>/gv</code> 按 <b>Ctrl+C</b> 复制 <code>GVCHAR1...</code> 字符串。</small></div></div>
+        <div class="ch-step"><span class="ch-step-n">1</span><div><b>安装 GoldveinSync 插件</b><small>点击右上角「下载插件 (.zip)」解压到 <code>_forever_/Interface/AddOns/</code>，已安装可跳过。</small></div></div>
+        <div class="ch-step"><span class="ch-step-n">2</span><div><b>游戏内输入 <code>/gv</code> 复制字符串</b><small>建议先打开一次银行、邮箱、拍卖行及各专业窗口（插件自动缓存全部数据），随后输入 <code>/gv</code> 复制 <code>GVCHAR1...</code> 字符串。</small></div></div>
         <div class="ch-step"><span class="ch-step-n">3</span><div><b>粘贴导入，查看赚金与装备提升方案</b><small>支持多小号切换管理，自动监控月布/奥金/军团石/筛盐器冷却、现有材料直接加工、未学高回报图纸与全部位升级路线。</small></div></div>
       </div>
       <div class="ch-cap-chips">
@@ -1295,12 +1291,8 @@ function chRenderDetails(d) {
 
 // ---------- Tab 6: Addon Download, Install & Export Spec ----------
 function chRenderAddonGuide() {
-  const ai = chAddonInfo || {
-    sourceDir: 'f:\\goldvein\\addon\\GoldveinSync',
-    targetDir: 'F:\\World of Warcraft\\_forever_\\Interface\\AddOns\\GoldveinSync',
-    installScript: 'f:\\goldvein\\addon\\install_addon.ps1',
-    downloadUrl: '/api/char/download-addon',
-  };
+  const ai = chAddonInfo;
+  if (!ai) return '<div class="box ch-card">正在读取插件路径…</div>';
   const psCmd = `powershell -ExecutionPolicy Bypass -File "${ai.installScript}"`;
   return `<div class="ch-grid2">
     <div class="box ch-card">
@@ -1309,10 +1301,10 @@ function chRenderAddonGuide() {
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px">
         <a class="ch-link-btn gold" href="${esc(ai.downloadUrl)}" download="GoldveinSync.zip">${icon('download')}下载 GoldveinSync.zip（直接解压到 AddOns）</a>
       </div>
-      <div class="subhead" style="margin-top:0;border-top:0;padding-top:0">方式二：本机 PowerShell 一键安装</div>
-      <div class="ch-code-cmd" style="margin:8px 0 14px"><span>${esc(psCmd)}</span><button type="button" data-ch-copy="${esc(psCmd)}">${icon('copy')}复制命令</button></div>
+      ${ai.installScript ? `<div class="subhead" style="margin-top:0;border-top:0;padding-top:0">方式二：本机 PowerShell 一键安装</div>
+      <div class="ch-code-cmd" style="margin:8px 0 14px"><span>${esc(psCmd)}</span><button type="button" data-ch-copy="${esc(psCmd)}">${icon('copy')}复制命令</button></div>` : ''}
       <div class="muted" style="font-size:12px;line-height:1.7">
-        <div>插件源码目录：<code>${esc(ai.sourceDir)}</code></div>
+        ${ai.sourceDir ? `<div>插件源码目录：<code>${esc(ai.sourceDir)}</code></div>` : ''}
         <div>目标安装路径：<code>${esc(ai.targetDir)}</code></div>
         <div>游戏内命令：<code>/gv</code>（打开导出窗并自动全选） · <code>/gv reset</code>（清空当前角色缓存） · 也支持小地图插件抽屉直接点击打开。</div>
       </div>
@@ -1343,7 +1335,7 @@ function chRenderAddonGuide() {
 
 // ---------- Import Modal ----------
 function chOpenImportModal() {
-  dialog('导入角色全量数据（GVCHAR1）', `<p>在游戏内输入 <code>/gv</code> 并按 <b>Ctrl+C</b> 复制完整字符串，粘贴到下方即可解析全量资产、冷却利润与装备提升方案。</p>
+  dialog('导入角色全量数据（GVCHAR1）', `<p>在游戏内输入 <code>/gv</code> 并复制完整字符串，粘贴到下方即可解析全量资产、冷却利润与装备提升方案。</p>
     <textarea id="chModalInput" class="ch-textarea" placeholder="GVCHAR1.eyJ2Ijox..."></textarea>
     <div id="chModalErr" class="ch-err" hidden style="margin-top:10px"></div>
     <div class="actions" style="margin-top:14px">

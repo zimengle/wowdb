@@ -61,7 +61,7 @@ $('imports').onclick=()=>{
     <button id="upload" class="gold" ${importBusy?'disabled':''}>${icon('plus')}批量选择存档</button>
     <p id="importProgress" role="status">${importBusy?'正在导入…':'支持 .lua 和 .bak，单个文件上限 256 MB。只发送到本机服务。'}</p>
     <details><summary>如何自动导入文件夹及 CSV</summary><p>把多份存档或完整的导出目录放进下方文件夹。每套 CSV 需保留同目录下的 meta.json、prices.csv 和 auctions.csv。</p>
-      <code class="location">${esc(state.paths.inbox)}</code><p>服务也会检查 ${esc(state.paths.exports)}。重启电脑后双击 AutoImport.cmd 可在后台启动服务，无需打开网页。</p>
+      <code class="location">${esc(state.paths.inbox)}</code><p>服务也会检查 ${esc(state.paths.exports)}。重启电脑后双击 ${esc(state.launcher)} 启动服务，保持终端窗口打开即可自动导入。</p>
       <p>通过校验的原始文件以 ZIP 格式保存。文件可能含卖家或角色信息，请妥善保管。</p><code class="location">${esc(state.paths.archives)}</code></details>
     <div class="part"><div class="split"><h3>最近导入记录</h3><small>最近 40 条</small></div><div id="importLog"></div></div>`);
   $('upload').onclick=()=>$('pickFiles').click();

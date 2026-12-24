@@ -222,7 +222,19 @@ class CharacterAnalysisTests(unittest.TestCase):
         self.assertTrue(ss['matsOwned'])
         self.assertEqual(ss['outputId'], 15409)
 
+    def use_cooldown_quotes(self):
+        # Both scenarios require profitable Mooncloth and Legion Stone, even before the first scan.
+        prices = {14256: 10000, 14342: 90000, 248819: 10000, 251291: 10000, 251290: 120000}
+        book = {i: dict(id=i, low=p, units=20, lots=1, median=p, levels=[[p, 20, 1, p * 20]])
+                for i, p in prices.items()}
+        for mock in (patch.object(market, 'scans', return_value=[dict(key='5/PvE//Horde', observedAt=1)]),
+                     patch.object(self.terminal, 'book', return_value=book),
+                     patch.object(self.terminal, 'analyze', return_value=())):
+            mock.start()
+            self.addCleanup(mock.stop)
+
     def test_personal_assistant_sessions_and_roadmap(self):
+        self.use_cooldown_quotes()
         code = character.make_sample_gvchar(self.terminal.halls())
         for goal in ('gold', 'gear', 'balanced'):
             for hrs in (0.5, 2.0, 4.0):
@@ -259,6 +271,7 @@ class CharacterAnalysisTests(unittest.TestCase):
         self.assertTrue(any(b['kind'] == 'leveling' for b in low_plan['session']['blocks']))
 
     def test_on_cooldown_and_unlearned_cds_never_scheduled(self):
+        self.use_cooldown_quotes()
         now_ts = int(time.time())
         raw = character.encode_gvchar({
             'v': 1, 'name': '冷却测试号', 'realm': '无限服', 'fac': 'Alliance',
