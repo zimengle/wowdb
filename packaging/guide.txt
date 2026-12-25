@@ -5,13 +5,21 @@
 3   如果没有找到客户端，把含有 Data 和 _forever_ 的魔兽世界文件夹拖到启动窗口，按回车确认。也可以粘贴完整路径。程序会记住位置。
 4   使用期间保留终端窗口。如果浏览器没有自动打开，请访问 http://127.0.0.1:18765/ 。按 Ctrl+C 停止，重启后再双击同一个 Start.{ext}。
 
+游戏内装备提示
+  每次 Start 都会安装或更新 _forever_/Interface/AddOns/GoldveinTips。等待窗口显示「金脉装备提示已同步」。首次安装后完全退出并重新启动游戏，在角色选择界面启用 GoldveinTips。后续同步完成后在游戏里输入 /reload。
+  物品提示按来源显示金团成交区间和均价，并显示配装排名。装有 DungeonsForever 时可同步兑换关系。按住 Shift 再查看物品可展开其他职业和兑换选项。
+  输入 /gvt 查看同步时间。金脉有排名时会隐藏 GearInsight 的 60 级 BiS 和 DungeonsForever 的中文推荐档位，输入 /gvt old 切换。网页「更新网络价格」也会同步插件。请勿转发包含本机成交统计的 Data.lua。
+
 可选插件
-  退出游戏后双击 Install-Addons.{ext}，可安装包内的 ForeverAH 和 GoldveinSync。已存在的同名目录会跳过。此操作会写入所选无限服的 Interface/AddOns，不会写入 WTF。也可手动复制 app/addon 下的两个文件夹。
-  启动游戏，在角色选择界面启用插件。打开拍卖行，输入 /fah，等扫描完成后输入 /reload，网页会自动导入行情。
+  退出游戏后双击 Install-Addons.{ext}，可安装包内的 ForeverAH 和 GoldveinSync。已存在的同名目录会跳过。此操作会写入所选无限服的 Interface/AddOns，不会写入 WTF。也可手动复制 app/addon 下的 ForeverAH 和 GoldveinSync 文件夹。
+  启动游戏，在角色选择界面启用插件。打开拍卖行输入 /fah 并 /reload 可自动导入本机完整挂单深度；未扫码的区服也可直接查看网络 AH 行情。
   游戏里输入 /gv，复制角色串，粘贴到网页的「我的角色」。
   DungeonsForeverProf、DungeonsForever、QuestieDB 和 GearInsight_Forever 等第三方插件需另行安装。缺少对应资料时，配方、冲点、任务、副本、配装和天赋等内容可能不全。
 
 更新与隐私
+  Start 同时支持本机 ForeverAH 完整扫描自动导入，以及按市场版本更新千岛 AH（失败回退 WIRUS 无限图鉴）。点击「导入与来源」查看状态，点击「同步行情」手动刷新。本机扫描含完整档位与分位价，网络总览仅含最低单价和总在售量；新安装网络默认 PvE 部落，可设置 GOLDVEIN_AH_MARKETS。
+  游戏内 GoldveinTips 会自动选用同区服较新的一份行情。更新完成后在游戏中输入 /reload。
+  「数据库 → 金团价格」按装备对照千岛、GearInsight 和本机 BGNext。启动时后台读取两站的公开汇总，可点「更新网络价格」手动刷新。若网络失败，继续使用已有缓存。不会上传游戏数据。
   游戏更新后，点击网页版本提示旁的「同步静态库」，或使用「数据源 → 同步静态库」。
   升级工具时请先停止服务，备份旧版 app/data，再把该目录复制到新解压的 Goldvein/app/ 下。若要改游戏路径，可移走 app/data/wow-root.txt 后重启。
   运行数据留在本机，网页只监听本机。请只转发原始 ZIP，勿转发运行过的文件夹，其中可能有角色、卖家、设置和行情记录。

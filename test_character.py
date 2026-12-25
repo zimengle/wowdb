@@ -227,7 +227,8 @@ class CharacterAnalysisTests(unittest.TestCase):
         prices = {14256: 10000, 14342: 90000, 248819: 10000, 251291: 10000, 251290: 120000}
         book = {i: dict(id=i, low=p, units=20, lots=1, median=p, levels=[[p, 20, 1, p * 20]])
                 for i, p in prices.items()}
-        for mock in (patch.object(market, 'scans', return_value=[dict(key='5/PvE//Horde', observedAt=1)]),
+        for mock in (patch.object(market, 'scans', return_value=[
+                dict(key='qd/PvE//Horde', ahMarket='normal-horde', observedAt=1)]),
                      patch.object(self.terminal, 'book', return_value=book),
                      patch.object(self.terminal, 'analyze', return_value=())):
             mock.start()
@@ -390,6 +391,8 @@ class CharacterAnalysisTests(unittest.TestCase):
             with urlopen(req, timeout=15) as r:
                 ana = json.loads(r.read().decode('utf-8'))
             self.assertEqual(ana['profile']['name'], '铁血战魂')
+            self.assertTrue(ana['statAudit']['available'])
+            self.assertGreaterEqual(len(ana['statAudit']['items']), 5)
 
             # 5. POST /api/char/assistant -> 200 OK
             ast_req = Request(
@@ -437,6 +440,102 @@ class CharacterAnalysisTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             th.join(timeout=5)
+
+    def test_stat_priority_and_thresholds_all_specs(self):
+        code = character.make_sample_gvchar(self.terminal.halls())
+        arms = self.terminal.analyze_character({'raw': code, 'spec': 'Arms'})
+        sa = arms['statAudit']
+        self.assertTrue(sa['available'])
+        self.assertTrue(sa['isMaxLevel'])
+        self.assertEqual([x['key'] for x in sa['items'][:3]], ['hitP', 'critP', 'str'])
+        by_k = {x['key']: x for x in sa['items']}
+        # Blackhand's Breadth has 1% passive crit + 5% on-use crit; only passive 1% should count (9.0%, not 14.0%)
+        self.assertAlmostEqual(by_k['critP']['cur'], 9.0, places=1)
+        self.assertEqual(by_k['hitP']['status'], 'met')
+        self.assertEqual(by_k['critP']['status'], 'met')
+        self.assertEqual(by_k['str']['status'], 'met')
+        self.assertEqual(by_k['ap']['status'], 'short')
+
+        # Switching sample Arms Warrior to Protection should flag tank core stats as short
+        prot = self.terminal.analyze_character({'raw': code, 'spec': 'Protection'})
+        psa = prot['statAudit']
+        self.assertEqual([x['key'] for x in psa['items'][:3]], ['def', 'sta', 'armor'])
+        self.assertEqual(psa['overallStatus'], 'short')
+        self.assertTrue(any('防御技能' in h for h in prot['goldRecs']['summary']['headlines']))
+
+        # Expertise (stat 37) must NOT inflate hitP; caster merges generic hit/crit into shitP/scritP
+        raw_caster = dict(
+            v=1, name='法系测试', lvl=45, cls='MAGE', race='Human',
+            gear=dict(
+                head={'id': 22267},      # 织法者头巾: +1% hit (stat 31), +33 sp
+                chest={'id': 14152},     # 大法师之袍: +1% crit (stat 32), +40 sp
+                trinket1={'id': 13968},  # 比斯巨兽之眼: passive +1% scrit, on-use +7% shit (must skip on-use)
+                legs={'id': 13498},      # 手工精制护腿: +10 expertise (stat 37, must NOT count as hit)
+            ),
+        )
+        with patch.object(self.terminal, 'book', return_value={}), patch.object(self.terminal, 'analyze', return_value=()):
+            mage = self.terminal.analyze_character({'raw': raw_caster, 'spec': 'Fire', 'key': '5/PvE//Horde', 'ts': 1})
+            msa = mage['statAudit']
+            self.assertFalse(msa['isMaxLevel'])
+            m_by_k = {x['key']: x for x in msa['items']}
+            self.assertAlmostEqual(m_by_k['shitP']['cur'], 1.0, places=1)
+            self.assertAlmostEqual(m_by_k['scritP']['cur'], 2.0, places=1)
+            self.assertEqual(m_by_k['spTotal']['cur'], 73)
+
+            # Verify every single one of the 28 specs across all 9 classes produces ordered thresholds & conversions
+            for cls, specs in halls.SPEC_DEFS.items():
+                for spec in specs:
+                    with self.subTest(cls=cls, spec=spec['id']):
+                        out = self.terminal.analyze_character({
+                            'raw': {**raw_caster, 'cls': cls, 'lvl': 60},
+                            'spec': spec['id'], 'key': '5/PvE//Horde', 'ts': 1,
+                        })
+                        st = out['statAudit']
+                        self.assertTrue(st['available'])
+                        self.assertGreaterEqual(st['totalCount'], 4)
+                        self.assertGreater(st['sampleCount'], 0)
+                        self.assertEqual([x['priority'] for x in st['items']], list(range(1, len(st['items']) + 1)))
+                        self.assertTrue(all(x['status'] in ('met', 'close', 'short') for x in st['items']))
+                        conv = st['conversions']
+                        self.assertEqual([c['key'] for c in conv['primary']], ['str', 'agi', 'sta', 'int', 'spi'])
+                        self.assertTrue(all(len(c['effects']) >= 1 for c in conv['primary']))
+                        self.assertGreaterEqual(len(conv['ratings']), 3)
+
+            # Spot-check class/spec conversion specifics & active talent rank scaling
+            ret_trees = self.terminal.halls().talents_class('PALADIN')['trees']
+            champ_node = next(nd for nd in ret_trees[2]['nodes'] if nd['name'] == '光芒勇士')
+            ret_out = self.terminal.analyze_character({
+                'raw': {
+                    **raw_caster, 'cls': 'PALADIN', 'lvl': 60,
+                    'talents': [[3, champ_node['row'], champ_node['col'], 3, champ_node.get('spid') or 0]],
+                },
+                'spec': 'Retribution', 'key': '5/PvE//Horde', 'ts': 1,
+            })
+            ret_int = next(c for c in ret_out['statAudit']['conversions']['primary'] if c['key'] == 'int')
+            self.assertTrue(any('29.5智=1%' in ef for ef in ret_int['effects']))
+            champ_tal = next(t for t in ret_int['talents'] if t['name'] == '光芒勇士')
+            self.assertTrue(champ_tal['active'])
+            self.assertIn('+0.36 法伤', champ_tal['text'])
+
+            enh_out = self.terminal.analyze_character({
+                'raw': {**raw_caster, 'cls': 'SHAMAN', 'lvl': 60},
+                'spec': 'Enhancement', 'key': '5/PvE//Horde', 'ts': 1,
+            })
+            enh_int = next(c for c in enh_out['statAudit']['conversions']['primary'] if c['key'] == 'int')
+            self.assertTrue(any(t['name'] == '聪慧' and '+1.50' in t['text'] for t in enh_int['talents']))
+
+            cat_out = self.terminal.analyze_character({
+                'raw': {**raw_caster, 'cls': 'DRUID', 'lvl': 60},
+                'spec': 'Feral', 'key': '5/PvE//Horde', 'ts': 1,
+            })
+            bear_out = self.terminal.analyze_character({
+                'raw': {**raw_caster, 'cls': 'DRUID', 'lvl': 60},
+                'spec': 'Guardian', 'key': '5/PvE//Horde', 'ts': 1,
+            })
+            cat_agi = next(c for c in cat_out['statAudit']['conversions']['primary'] if c['key'] == 'agi')
+            bear_agi = next(c for c in bear_out['statAudit']['conversions']['primary'] if c['key'] == 'agi')
+            self.assertTrue(any('+1 近战攻强' in ef for ef in cat_agi['effects']))
+            self.assertTrue(any('熊形态不加攻强' in ef for ef in bear_agi['effects']))
 
 
 if __name__ == '__main__':

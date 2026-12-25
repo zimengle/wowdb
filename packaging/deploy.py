@@ -124,7 +124,7 @@ def main(mode):
     port = int(os.environ.get('GOLDVEIN_PORT', '18765'))
     if not 1 <= port <= 65535:
         raise ValueError('无效的 GOLDVEIN_PORT')
-    sys.argv = ['server.py', '--port', str(port)]
+    sys.argv = ['server.py', '--port', str(port), '--sync-tips']
     if os.environ.get('GOLDVEIN_NO_BROWSER') != '1':
         sys.argv.append('--open')
     server.main()

@@ -2861,6 +2861,31 @@ class Encyclopedia:
             ahUnits=ah['units'] if ah else 0,
         )
 
+    def raid_price_items(self, quotes):
+        """Join by exact item ID, keeping tokens separate from their rewards."""
+        rows = []
+        ids = list(quotes)
+        with closing(self._conn()) as con:
+            for offset in range(0, len(ids), 500):
+                batch = ids[offset:offset + 500]
+                marks = ','.join('?' for _ in batch)
+                sources = defaultdict(list)
+                for iid, raid, boss in con.execute(f"""
+                    SELECT l.item_id,d.name,l.boss_name FROM item_dungeon_loot l
+                    JOIN dungeons d ON d.id=l.dungeon_id WHERE l.item_id IN ({marks})
+                """, batch):
+                    sources[iid].append(' · '.join(filter(None, (raid, boss))))
+                for r in con.execute(f'SELECT * FROM items WHERE id IN ({marks})', batch):
+                    iid = r['id']
+                    rewards = self._token_rewards.get(iid, [])
+                    if not (r['is_gear'] or rewards):
+                        continue
+                    rows.append(dict(id=iid, name=r['name'], quality=r['quality'], icon=r['icon_id'],
+                                     slot='兑换信物' if rewards else market.INVENTORY_TYPES.get(r['inv_type'], ''),
+                                     source=' / '.join(sources[iid]) or r['gear_src'].replace('|', ' · '),
+                                     rewards=rewards, **quotes[iid]))
+        return rows
+
     def overview(self, book=None) -> dict:
         with closing(self._conn()) as con:
             if self._facets_cache is None:

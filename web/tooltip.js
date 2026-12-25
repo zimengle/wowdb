@@ -241,6 +241,14 @@
 
     // 9. Footer: Sell price, Stack size & Live AH Market quote
     const footer = [];
+    const quote = raidQuote(d.id);
+    if (quote) {
+      footer.push(`<div class="wt-ilvl">${raidPriceText(quote, d.id)}</div>`);
+      if (quote.local) {
+        const [ts, price] = quote.local.recent[0];
+        footer.push(`<div class="wt-muted">本机最近成交 ${count(price)} 金 · ${fmt(ts)}</div>`);
+      }
+    }
     if (d.noVendorValue) {
       footer.push('<div class="wt-row"><span class="wt-muted">不可卖店</span></div>');
     } else if (d.sell > 0) {
@@ -252,7 +260,8 @@
     if (d.market) {
       const m = d.market;
       if (m.low > 0) {
-        footer.push(`<div class="wt-row"><span class="wt-muted">拍卖行最低（${count(m.units)}件/${count(m.lots)}单）</span>${wowCoins(m.low)}</div>`);
+        const srcLabel = typeof snapSourceLabel === 'function' ? snapSourceLabel(snap) : '拍卖行';
+        footer.push(`<div class="wt-row"><span class="wt-muted">${esc(srcLabel)} 最低（${count(m.units)}件/${count(m.lots)}单）</span>${wowCoins(m.low)}</div>`);
         if (m.median > 0 && m.median !== m.low) {
           footer.push(`<div class="wt-row"><span class="wt-muted">加权中位价</span>${wowCoins(m.median)}</div>`);
         }

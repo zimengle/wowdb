@@ -1,52 +1,52 @@
-/* Standard World of Warcraft GameTooltip styling */
+/* Classic World of Warcraft GameTooltip styling */
 #wow-tooltip{
   position:fixed;left:0;top:0;z-index:9999;pointer-events:none;
   min-width:252px;max-width:min(348px,92vw);
-  padding:11px 13px 10px;border-radius:6px;
-  background:linear-gradient(180deg,rgba(12,17,28,.97),rgba(7,10,18,.97));
-  border:1px solid color-mix(in srgb,var(--tt-q,#8b97ab) 58%,#4c5668);
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),0 14px 36px rgba(0,0,0,.78),0 0 18px color-mix(in srgb,var(--tt-q,#8b97ab) 16%,transparent);
-  color:#fff;font:13px/1.46 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+  padding:11px 13px 10px;border-radius:4px;
+  background:linear-gradient(180deg,rgba(20,15,10,.97),rgba(11,8,6,.98));
+  border:1px solid color-mix(in srgb,var(--tt-q,#9c7b43) 62%,#7c5e31);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,220,140,.14),0 14px 36px rgba(0,0,0,.86),0 0 16px color-mix(in srgb,var(--tt-q,#9c7b43) 18%,transparent);
+  color:#f5eee0;font:13px/1.46 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
   font-variant-numeric:tabular-nums;
 }
 .wt-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:4px}
 .wt-icon{
-  width:38px;height:38px;flex-shrink:0;border-radius:5px;overflow:hidden;
-  border:1px solid var(--tt-q,#8b97ab);background:#0c111b;
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 0 8px color-mix(in srgb,var(--tt-q,#8b97ab) 28%,transparent);
+  width:38px;height:38px;flex-shrink:0;border-radius:3px;overflow:hidden;
+  border:1px solid var(--tt-q,#8c6c3b);background:#090705;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.8),0 0 8px color-mix(in srgb,var(--tt-q,#8c6c3b) 28%,transparent);
 }
 .wt-icon img{width:100%;height:100%;object-fit:cover;display:block;transform:scale(1.06)}
 .wt-title-wrap{min-width:0;flex:1}
-.wt-title{font-size:15px;font-weight:650;line-height:1.3;color:var(--tt-q,#fff);word-break:break-word}
-.wt-id{font-size:11px;color:#7e8ba0;margin-top:1px}
+.wt-title{font-size:15px;font-weight:700;line-height:1.3;color:var(--tt-q,#fff);word-break:break-word;text-shadow:0 1px 2px #000}
+.wt-id{font-size:11px;color:#8e7e67;margin-top:1px}
 .wt-ilvl{color:#ffd100;font-size:12.5px}
-.wt-ranks{margin:5px 0;padding:4px 0;border-block:1px solid #344052;font-size:12px;line-height:1.55;font-variant-numeric:tabular-nums}
-.wt-white{color:#fff}
+.wt-ranks{margin:5px 0;padding:4px 0;border-block:1px solid #493720;font-size:12px;line-height:1.55;font-variant-numeric:tabular-nums}
+.wt-white{color:#f6f0e4}
 .wt-green{color:#1eff00;margin-top:4px;line-height:1.5}
 .wt-flavor{color:#ffd100;margin-top:4px;line-height:1.5}
 .wt-amber{color:#ffaa3b}
 .wt-cyan{color:#6ad4e8}
-.wt-up{color:#52d9af}
-.wt-up .wt-coins{color:#52d9af}
+.wt-up{color:#3ee07b}
+.wt-up .wt-coins{color:#3ee07b}
 .wt-red{color:#ff6b6b}
 .wt-red .wt-coins{color:#ff6b6b}
-.wt-cost-row{margin-top:4px;padding-top:4px;border-top:1px dashed rgba(160,178,208,.18)}
-.wt-muted{color:#9aa6ba;font-size:12px}
+.wt-cost-row{margin-top:4px;padding-top:4px;border-top:1px dashed rgba(186,144,78,.28)}
+.wt-muted{color:#a8987e;font-size:12px}
 .wt-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .wt-row>span:last-child{text-align:right;flex-shrink:0}
-.wt-sep{height:1px;background:linear-gradient(90deg,rgba(255,255,255,.04),rgba(160,178,208,.24),rgba(255,255,255,.04));margin:7px 0}
-.wt-mats{color:#cfd8e6;font-size:12px;line-height:1.5;margin-top:2px}
+.wt-sep{height:1px;background:linear-gradient(90deg,rgba(140,104,50,.05),rgba(176,134,68,.42),rgba(140,104,50,.05));margin:7px 0}
+.wt-mats{color:#dcd0bc;font-size:12px;line-height:1.5;margin-top:2px}
 .wt-plan{
-  margin-top:7px;padding:6px 8px;border-radius:4px;
-  background:rgba(237,187,112,.09);border:1px solid rgba(237,187,112,.25);
-  font-size:12px;color:#e6d5b8;line-height:1.5;
+  margin-top:7px;padding:6px 8px;border-radius:3px;
+  background:rgba(166,118,46,.14);border:1px solid rgba(176,130,58,.38);
+  font-size:12px;color:#ebd8b4;line-height:1.5;
 }
-.wt-plan b{font-weight:600}
-.wt-coins{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#fff}
+.wt-plan b{font-weight:600;color:#ffd873}
+.wt-coins{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#f6efe2}
 .wt-coins .cval{display:inline-flex;align-items:center;gap:2px}
 .wt-coin{
   display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;flex-shrink:0;
-  box-shadow:inset 0 1px 1px rgba(255,255,255,.6),0 1px 2px rgba(0,0,0,.6);
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.6),0 1px 2px rgba(0,0,0,.75);
 }
 .wt-coin.g{background:radial-gradient(circle at 35% 30%,#fff3a1,#f0be2d 55%,#9e6f08)}
 .wt-coin.s{background:radial-gradient(circle at 35% 30%,#ffffff,#c8d2de 55%,#6d7888)}
@@ -56,8 +56,8 @@
 .articon[data-tt-item]{cursor:help;transition:transform .12s,box-shadow .12s}
 .articon[data-tt-item]:hover{
   transform:scale(1.06);
-  box-shadow:0 0 0 1px var(--q,#8b97ab),0 0 10px color-mix(in srgb,var(--q,#8b97ab) 45%,transparent);
+  box-shadow:0 0 0 1px var(--q,#a57f45),0 0 10px color-mix(in srgb,var(--q,#a57f45) 55%,transparent);
 }
-.articon.mini{width:22px;height:22px;border-radius:5px;box-shadow:none}
+.articon.mini{width:22px;height:22px;border-radius:3px;box-shadow:none}
 .inline-item{display:inline-flex;align-items:center;gap:7px;min-width:0;vertical-align:middle}
 .inline-item>div,.inline-item>span{min-width:0}

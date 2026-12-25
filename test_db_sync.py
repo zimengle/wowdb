@@ -54,11 +54,74 @@ class DatabaseSyncTests(unittest.TestCase):
             'Product!STRING:0|Version!STRING:0|Active!DEC:1\nwow|12.0.0.12345|1\n'
             f'wowf|{version}|1\n', encoding='utf-8')
 
-    def post(self, origin=None, header='1', body=b''):
-        request = Request(self.url + '/api/sync-db', data=body,
+    def post(self, origin=None, header='1', body=b'', endpoint='/api/sync-db'):
+        request = Request(self.url + endpoint, data=body,
                           headers={'Origin': origin or self.url, 'X-Goldvein-Sync': header})
         with self.client.open(request, timeout=5) as response:
             return json.load(response)
+
+    def test_raid_update_is_guarded_and_coalesced(self):
+        endpoint = '/api/update-raid-prices'
+        event = threading.Event()
+        with patch.object(server.update_raid_prices, 'update', side_effect=lambda _: event.wait(4)) as fetch, \
+                patch.object(self.old.raid_prices, 'refresh') as refresh:
+            for opts, code in [({'origin': 'https://example.org'}, 403), ({'header': ''}, 403),
+                               ({'body': b'custom URL'}, 400)]:
+                with self.assertRaises(HTTPError) as ctx:
+                    self.post(endpoint=endpoint, **opts)
+                self.assertEqual(ctx.exception.code, code)
+                ctx.exception.close()
+            fetch.assert_not_called()
+            try:
+                self.assertTrue(self.post(endpoint=endpoint)['running'])
+                self.assertTrue(self.post(endpoint=endpoint)['running'])
+            finally:
+                event.set()
+            self.assertTrue(self.httpd.raid_lock.acquire(timeout=4))
+            self.httpd.raid_lock.release()
+            fetch.assert_called_once()
+            refresh.assert_called_once()
+
+    def test_tips_sync_after_manual_price_update(self):
+        self.httpd.sync_tips = True
+        with patch.object(server.update_raid_prices, 'update'), \
+                patch.object(self.old.raid_prices, 'refresh'), \
+                patch.object(self.old, 'encyclopedia', return_value='encyclopedia'), \
+                patch.object(self.old, 'halls', return_value='halls'), \
+                patch.object(server.sync_tips, 'install') as install:
+            self.assertTrue(self.post(endpoint='/api/update-raid-prices')['tips'])
+            self.assertTrue(self.httpd.raid_lock.acquire(timeout=4))
+            self.httpd.raid_lock.release()
+            install.assert_called_once_with(self.old.raid_prices.quotes, self.old.raid_prices.sources,
+                                            'encyclopedia', 'halls')
+
+    def test_start_with_existing_read_only_service(self):
+        with patch('sys.argv', ['server.py', '--port', str(self.httpd.server_port), '--sync-tips']), \
+                patch.object(self.old, 'route', return_value={'scans': []}), \
+                patch.object(server.sync_tips, 'sync_once') as sync:
+            server.main()
+            sync.assert_called_once_with()
+
+    def test_dual_mode_ah_local_and_online(self):
+        self.httpd.sync_tips = True
+        with market.closing(market.connect()) as db, db:
+            local_meta = dict(key='5/PvE//Horde', ruleset='PvE', faction='Horde', observedAt='1700000100', source='replicate')
+            web_meta = dict(key='qd/PvE//Horde', ruleset='PvE', faction='Horde', ahMarket='normal-horde', observedAt='1700000200', source='千岛')
+            db.execute('INSERT INTO scans VALUES(?,?,?,?)', (local_meta['key'], 1700000100, json.dumps(local_meta), b''))
+            db.execute('INSERT INTO scans VALUES(?,?,?,?)', (web_meta['key'], 1700000200, json.dumps(web_meta), b''))
+        with patch.object(self.old.monitor, 'poll', return_value=[]) as local, \
+                patch.object(server.ah_prices, 'update', return_value=(1, [])) as fetch, \
+                patch.object(self.httpd, 'write_tips') as install:
+            self.old.refresh(True)
+            state = self.old.route('/api/state', {})
+            self.assertEqual([s['key'] for s in state['scans']], ['qd/PvE//Horde', '5/PvE//Horde'])
+            self.post(endpoint='/api/update-ah-prices')
+            self.assertTrue(self.httpd.ah_lock.acquire(timeout=4))
+            self.httpd.ah_lock.release()
+            self.assertFalse(self.httpd.ah_error)
+            local.assert_called_once()
+            fetch.assert_called_once()
+            install.assert_called_once()
 
     def test_request_checks_and_duplicate_click(self):
         with patch.object(build_db, 'build') as build:

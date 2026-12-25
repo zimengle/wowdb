@@ -53,6 +53,10 @@ def initialize():
     with closing(connect()) as db, db:
         db.executescript("""
             PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS ah_pages (
+                market TEXT, version TEXT, cursor TEXT, page BLOB NOT NULL,
+                PRIMARY KEY(market,version,cursor)
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS scans (
                 market TEXT, ts INTEGER, meta TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(market,ts)
             );
@@ -214,7 +218,7 @@ def watchlist():
 
 def watchlist_for(key, tables):
     parts = key.split('/')
-    if len(parts)!=4 or parts[0]!='5':
+    if len(parts)!=4 or parts[0] not in ('5', 'qd'):
         return {}
     return tables.get(f'cn/{parts[1].lower()}-{parts[3].lower()}', {})
 

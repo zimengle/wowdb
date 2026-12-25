@@ -1,14 +1,26 @@
 'use strict';
 
+const GH_STAGES = ['p1', 'pre', 'lv50', 'lv40', 'lv30', 'lv20'];
+function ghLoadPref() {
+  const s = typeof stored === 'function' ? stored('gearState', null) : null;
+  return s && typeof s === 'object' ? s : {};
+}
+function ghSavePref() {
+  if (typeof writeLocal === 'function') {
+    writeLocal('gearState', { cls: ghCls, spec: ghSpec, stage: ghStage, mode: ghViewMode });
+  }
+}
+const _ghPref = ghLoadPref();
+
 let ghMeta = null;
 let gh3dMeta = null;
-let ghCls = 'WARRIOR';
-let ghSpec = 'Arms';
-let ghStage = 'p1';
+let ghCls = typeof _ghPref.cls === 'string' && _ghPref.cls ? _ghPref.cls.toUpperCase() : 'WARRIOR';
+let ghSpec = typeof _ghPref.spec === 'string' && _ghPref.spec ? _ghPref.spec : 'Arms';
+let ghStage = GH_STAGES.includes(_ghPref.stage) ? _ghPref.stage : 'p1';
 let ghSlot = 'head';
 let ghRace = 'human_m';
 let ghRaceManual = false;
-let ghViewMode = 'builder'; // 'builder' | 'matrix'
+let ghViewMode = _ghPref.mode === 'matrix' ? 'matrix' : 'builder'; // 'builder' | 'matrix'
 let ghData = null;          // current /api/gear/bis response
 let ghCustom = {};          // {slot: {itemId, enchantId}}
 let ghCustomName = '';
@@ -168,11 +180,12 @@ function openGearHall(cls, spec, stage, push = true) {
   }
   if (spec) ghSpec = spec;
   if (stage) ghStage = stage;
+  ghSavePref();
   if (page !== 'gear') {
     page = 'gear';
-    $('nav').querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === 'gear'));
+    if (typeof syncNavActive === 'function') syncNavActive('gear');
     $('title').textContent = pages.gear;
-    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'talents', 'char'].forEach(id => {
+    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'talents', 'keybinds', 'char'].forEach(id => {
       if ($(id)) $(id).hidden = true;
     });
     if ($('gear')) $('gear').hidden = false;
@@ -189,6 +202,7 @@ async function openGearHallWithCustom(cls, spec, stage, slotsObj, race3d = '', p
   if (spec) ghSpec = spec;
   if (stage) ghStage = stage;
   if (race3d) { ghRace = race3d; ghRaceManual = true; }
+  ghSavePref();
   ghCustom = {};
   const iids = [];
   for (const [sk, v] of Object.entries(slotsObj || {})) {
@@ -209,9 +223,9 @@ async function openGearHallWithCustom(cls, spec, stage, slotsObj, race3d = '', p
   }
   if (page !== 'gear') {
     page = 'gear';
-    $('nav').querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === 'gear'));
+    if (typeof syncNavActive === 'function') syncNavActive('gear');
     $('title').textContent = pages.gear;
-    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'talents', 'char'].forEach(id => {
+    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'talents', 'keybinds', 'char'].forEach(id => {
       if ($(id)) $(id).hidden = true;
     });
     if ($('gear')) $('gear').hidden = false;
@@ -244,6 +258,7 @@ async function renderGearHall(keepCustom = false) {
   ghCls = cObj.id;
   if (!cObj.specs.some(s => s.id === ghSpec)) ghSpec = cObj.specs[0].id;
   if (!ghMeta.stages.some(s => s.id === ghStage)) ghStage = 'p1';
+  ghSavePref();
   if (!ghRaceManual && gh3dMeta?.defaultClassRace?.[ghCls]) {
     ghRace = gh3dMeta.defaultClassRace[ghCls];
   }
@@ -424,6 +439,7 @@ function renderRankCard(it, slotKey, isEq, compact = false) {
       ${brief ? `<div class="gh-rk-stats">${esc(brief)}</div>` : ''}
       ${!compact && eff0 ? `<div class="gh-rk-eff" title="${esc(eff0)}">${esc(eff0)}</div>` : ''}
       <div class="gh-rk-srcs">${renderGearSourcePills(it)}</div>
+      ${raidPriceHint(it.id)}
     </div>
     <div class="gh-rk-act">
       <button class="gh-eq-btn ${isEq ? 'on' : ''}" data-gh-equip="${slotKey}:${it.id}">${isEq ? '已穿戴' : '穿戴'}</button>
@@ -583,8 +599,8 @@ function renderGearBody(update3d = false) {
       <button class="gh-ench-btn ${eqCur.enchantId === e.enchantId ? 'active' : ''}" data-gh-ench="${e.enchantId}">
         <b>${esc(e.effect || e.name)}</b> <small>${esc(e.name)} · ${e.pct}%</small>
       </button>`).join('')}</div>
-    ${activeEnch?.guide?.length ? `<details style="margin-top:8px"><summary style="font-size:12px;color:#8eb5ff;cursor:pointer">查看「${esc(activeEnch.name)}」详细获取攻略（${activeEnch.guide.length} 步）</summary>
-      <div style="margin-top:6px;font-size:12px;color:#c9d6e6;line-height:1.6">${activeEnch.guide.map((g, i) => `<div>${i + 1}. ${esc(g)}</div>`).join('')}</div></details>` : ''}
+    ${activeEnch?.guide?.length ? `<details style="margin-top:8px"><summary style="font-size:12px;color:var(--gold);cursor:pointer">查看「${esc(activeEnch.name)}」详细获取攻略（${activeEnch.guide.length} 步）</summary>
+      <div style="margin-top:6px;font-size:12px;color:#dfd4c1;line-height:1.6">${activeEnch.guide.map((g, i) => `<div>${i + 1}. ${esc(g)}</div>`).join('')}</div></details>` : ''}
   </div>` : '';
 
   const customSearchHtml = ghSearchOpen ? `<div class="gh-custom-search">
@@ -677,7 +693,7 @@ function ghOpenImportDialog() {
       <p class="muted" style="font-size:12.5px;line-height:1.6">支持直接粘贴：<b>① 游戏内 GearInsight 配装码（GIGP1. 开头）</b>、<b>② GearInsight 分享链接（?d=...&s=...）</b>、或 <b>③ Goldvein 导出的 JSON 配装文本</b>。</p>
       <textarea id="ghImpText" class="gh-io-area" placeholder="粘贴 GIGP1.WARRIOR.Arms... 或 JSON 文本"></textarea>
       <div class="split">
-        <label style="font-size:12px;color:#8eb5ff;cursor:pointer">或从本地选择 .json 文件：<input id="ghImpFile" type="file" accept=".json,application/json,text/plain" style="margin-left:6px;width:auto"></label>
+        <label style="font-size:12px;color:var(--gold);cursor:pointer">或从本地选择 .json 文件：<input id="ghImpFile" type="file" accept=".json,application/json,text/plain" style="margin-left:6px;width:auto"></label>
         <div class="flex" style="gap:8px"><button data-action="close">取消</button><button class="gold" id="ghImpApply">解析并应用配装</button></div>
       </div>
     </div>`;
@@ -795,6 +811,7 @@ async function ghLoadSavedPlan(id) {
   ghCls = rec.cls || ghCls;
   ghSpec = rec.spec || ghSpec;
   ghStage = rec.stage || ghStage;
+  ghSavePref();
   ghCustom = JSON.parse(JSON.stringify(rec.slots || {}));
   ghCustomName = rec.name || '';
   ghActiveSavedId = rec.id;
@@ -826,6 +843,7 @@ document.addEventListener('click', async e => {
     const cObj = ghMeta?.classes?.find(c => c.id === ghCls);
     ghSpec = cObj?.specs?.[0]?.id || '';
     ghSearchOpen = false;
+    ghSavePref();
     syncHash('push');
     renderGearHall(false);
     return;
@@ -833,6 +851,7 @@ document.addEventListener('click', async e => {
   if (d.ghSpec) {
     ghSpec = d.ghSpec;
     ghSearchOpen = false;
+    ghSavePref();
     syncHash('push');
     renderGearHall(false);
     return;
@@ -840,12 +859,14 @@ document.addEventListener('click', async e => {
   if (d.ghStage) {
     ghStage = d.ghStage;
     ghSearchOpen = false;
+    ghSavePref();
     syncHash('push');
     renderGearHall(false);
     return;
   }
   if (d.ghMode) {
     ghViewMode = d.ghMode;
+    ghSavePref();
     ghRefreshTop();
     renderGearBody(true);
     syncHash('push');

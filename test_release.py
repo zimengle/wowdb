@@ -28,6 +28,9 @@ class ReleaseTests(unittest.TestCase):
                 release.package(os_name, rows, path)
                 with ZipFile(path) as archive:
                     names = set(archive.namelist())
+                    self.assertIn('Goldvein/app/sync_tips.py', names)
+                    self.assertEqual({s.split('/')[-1] for s in names if '/GoldveinTips/' in s},
+                                     {'GoldveinTips.lua', 'GoldveinTips.toc'})
                     self.assertEqual(sum(name.endswith('.tar.gz') for name in names), 2)
                     self.assertFalse(any('/data/' in name or '/WTF/' in name or 'SavedVariables/' in name
                                          or name.endswith(('.log', '.sqlite', '.db', '.bak')) for name in names))

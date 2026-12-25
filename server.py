@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 from statistics import median
 import tempfile
 import threading
@@ -21,15 +22,20 @@ from urllib.parse import urlsplit, parse_qsl, unquote
 import webbrowser
 import zipfile
 
+import ah_prices
 import assistant
 import build_db
 import character
 import encyclopedia
 import raid_guides
+import raid_prices
+import sync_tips
+import update_raid_prices
 import engine
 import halls
 import importer
 import item_prices
+import keybinds
 import leveling
 import market
 import wow3d
@@ -47,6 +53,7 @@ ASSETS = {'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
           '/gear.js':('gear.js','text/javascript'),'/gear.css':('gear.css','text/css'),
           '/wow3d.js':('wow3d.js','text/javascript'),
           '/talents.js':('talents.js','text/javascript'),'/talents.css':('talents.css','text/css'),
+          '/keybinds.js':('keybinds.js','text/javascript'),'/keybinds.css':('keybinds.css','text/css'),
           '/char.js':('char.js','text/javascript'),'/char.css':('char.css','text/css'),
           '/tooltip.js':('tooltip.js','text/javascript'),'/tooltip.css':('tooltip.css','text/css'),
           '/app.js':('app.js','text/javascript'),'/logo.svg':('logo.svg','image/svg+xml')}
@@ -201,21 +208,32 @@ class Terminal:
         self.lock = threading.RLock()
         self._init_lock = threading.RLock()
         self.monitor = importer.Monitor()
+        self.raid_prices = raid_prices.RaidPrices()
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.watch,daemon=True)
         self.version = None
-        self.notes = []
+        self.local_notes = []
+        self.ah_notes = []
+        self.on_local_scan = None
         if refresh:
             self.refresh(True,log_duplicate=False)
         else:
             self.invalidate()
+
+    @property
+    def notes(self):
+        return [*self.local_notes, *self.ah_notes]
+
+    @notes.setter
+    def notes(self, value):
+        self.local_notes = list(value or ())
 
     def watch(self):
         while not self.stop.wait(importer.INTERVAL):
             try:
                 self.refresh()
             except Exception:
-                self.notes = ['自动导入遇到错误，将继续重试']
+                self.local_notes = ['自动导入遇到错误，将继续重试']
                 traceback.print_exc()
 
     def invalidate(self):
@@ -232,20 +250,40 @@ class Terminal:
     def refresh(self,force=False,log_duplicate=None):
         with self.lock:
             events = self.monitor.poll(force,log_duplicate=log_duplicate)
-            self.notes = self.monitor.notes
+            self.local_notes = self.monitor.notes
+            try:
+                self.raid_prices.refresh()
+            except (OSError, sqlite3.Error):
+                traceback.print_exc()
             self.invalidate()
-            return importer.summary(events)[0]
+            added = importer.summary(events)[0]
+        if added and self.on_local_scan:
+            try:
+                self.on_local_scan()
+            except Exception:
+                traceback.print_exc()
+        return added
 
     def upload(self,path,name):
         with self.lock:
             events = importer.ingest(path,'网页',name)
             self.invalidate()
         added,notes = importer.summary(events)
+        if added and self.on_local_scan:
+            try:
+                self.on_local_scan()
+            except Exception:
+                traceback.print_exc()
         return dict(added=added,notes=notes,logs=events)
 
     @lru_cache(maxsize=3)
     def book(self,key,ts):
-        return market.load(key,ts,self.items)
+        book = market.load(key,ts,self.items)
+        if key.startswith('qd/'):
+            cat = self.level_catalog()
+            for iid, row in book.items():
+                row['icon'] = cat.item_icon(iid)
+        return book
 
     @lru_cache(maxsize=6)
     def analyze(self,key,ts,cfg_items):
@@ -373,6 +411,10 @@ class Terminal:
                     pass
             try:
                 wanted.update(self.halls().talent_icon_ids())
+            except Exception:
+                pass
+            try:
+                wanted.update(keybinds.all_icon_ids())
             except Exception:
                 pass
         found: dict[int, bytes] = {}
@@ -529,21 +571,27 @@ class Terminal:
                         running=self.worker.is_alive(),interval=importer.INTERVAL)
         if path in ('/api/sync','/api/state'):
             added = self.refresh(True) if path=='/api/sync' else 0
-            scans = market.scans()
-            ver = (len(scans), max((int(s['observedAt']) for s in scans), default=0))
-            if self.version != ver:
+            if path == '/api/state':
                 with self.lock:
                     self.invalidate()
+            scans = market.scans()
             paths = dict(db=str(DB),game=str(ROOT/'Data'),prof=str(PROF),wtf=str(WTF/'<账号>'/'SavedVariables'/'ForeverAH.lua'),
                          history=str(market.HISTORY),inbox=str(importer.INBOX),exports=str(importer.EXPORTS),
                          archives=str(market.HISTORY.parent/'archives'))
             return dict(scans=scans,added=added,notes=self.notes,origin=self.origin,items=len(self.items),
                         clientVersion=build_db.installed_version(ROOT),dbRevision=self.db_revision,
+                        raidRevision=self.raid_prices.revision,
                         spells=len(self.spells),recipes=len(self.recipes),defaults=engine.DEFAULTS,
                         watchlistMeta=self.watchlist_meta,paths=paths,prefsRev=market.prefs_rev(),
                         launcher='Start.cmd' if os.name == 'nt' else 'Start.command')
         if path == '/api/db/raids':
             return raid_guides.catalog(self.halls())
+        if path == '/api/db/raid-prices':
+            with self.lock:
+                prices = self.raid_prices
+                revision, quotes, sources = prices.revision, prices.quotes, prices.sources
+            return dict(revision=revision, sources=sources,
+                        rows=self.encyclopedia().raid_price_items(quotes) if quotes else [])
         if path == '/api/db/model':
             return self.wow3d_engine().npc_scene(int(params['id']))
         if path.startswith('/api/db/'):
@@ -639,12 +687,24 @@ class Terminal:
             if path == '/api/talents/class':
                 return hl.talents_class(params.get('cls', 'WARRIOR'))
             raise ValueError('未知大厅接口')
+        if path.startswith('/api/keybinds/'):
+            if path == '/api/keybinds/meta':
+                return keybinds.get_meta()
+            if path == '/api/keybinds/spec':
+                return keybinds.build_spec_layout(
+                    params.get('cls', 'WARRIOR'),
+                    params.get('spec', ''),
+                    params.get('preset', 'ergo'),
+                )
+            if path == '/api/keybinds/decode':
+                return keybinds.decode_gvkey1(params.get('code', ''))
+            raise ValueError('未知键位接口')
         if path == '/api/char/sample':
             return dict(code=character.make_sample_gvchar(self.halls()))
         if path == '/api/char/addon-info':
             return dict(
                 name='GoldveinSync',
-                version='1.0.1',
+                version='1.1.0',
                 sourceDir=str(BASE / 'addon' / 'GoldveinSync'),
                 targetDir=str(CLIENT / 'Interface' / 'AddOns' / 'GoldveinSync'),
                 installScript=str(BASE / 'addon' / 'install_addon.ps1')
@@ -810,6 +870,12 @@ class Terminal:
         if path=='/api/item':
             i = int(params['id'])
             entry = book.get(i,{})
+            if params.get('depth') == '1' and entry and key.startswith('qd/'):
+                try:
+                    levels = ah_prices.depth(key, ts, i, entry['low'], entry['units'])
+                except (OSError, KeyError, TypeError, ValueError, ah_prices.http.client.HTTPException):
+                    return dict(levels=[], message='千岛暂时无法提供该物品的档位')
+                return dict(levels=levels, message='' if levels else '当前快照无匹配档位，请更新 AH 后查看')
             out = dict(levels=entry.get('levels',[]),variants=entry.get('variants',[]),
                        series=market.timeline(key,i,ts),dbPrice=self.items.get(i,{}).get('sell_price_copper'))
             if params.get('spell'):
@@ -890,6 +956,16 @@ class Handler(BaseHTTPRequestHandler):
         )
         if not self.allowed() or not origin_ok:
             return self.send_error(403)
+        if self.path in ('/api/update-raid-prices', '/api/update-ah-prices'):
+            if self.headers.get('X-Goldvein-Sync') != '1':
+                return self.send_error(403)
+            if self.headers.get('Content-Length', '0') != '0' or self.headers.get('Transfer-Encoding'):
+                return self.send_error(400)
+            if self.path == '/api/update-ah-prices':
+                self.server.start_ah_update()
+                return self.respond(json.dumps(self.server.ah_status()).encode(), code=202)
+            self.server.start_raid_update()
+            return self.respond(json.dumps(self.server.raid_status()).encode(), code=202)
         if self.path == '/api/sync-db':
             if self.headers.get('X-Goldvein-Sync') != '1':
                 return self.send_error(403)
@@ -953,6 +1029,47 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 traceback.print_exc()
                 return self.respond(b'{"error":"prefs failed"}', code=500)
+        if self.path == '/api/keybinds/export':
+            if self.headers.get('X-Goldvein-Prefs') != '1':
+                return self.send_error(403)
+            size = self.headers.get('Content-Length', '')
+            if not re.fullmatch(r'[0-9]{1,8}', size) or not 0 < int(size) <= 512*1024:
+                return self.send_error(413)
+            try:
+                self.connection.settimeout(15)
+                raw = self.rfile.read(int(size))
+                if len(raw) != int(size):
+                    return self.send_error(400)
+                body = json.loads(raw.decode('utf-8'))
+                if not isinstance(body, dict):
+                    raise ValueError('请求体无效')
+                res = keybinds.build_spec_layout(
+                    body.get('cls', 'WARRIOR'),
+                    body.get('spec', ''),
+                    body.get('preset', 'ergo'),
+                    custom_slots=body.get('slots'),
+                )
+                return self.respond(json.dumps(res, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode())
+            except (ConnectionError, TimeoutError):
+                return
+            except (UnicodeDecodeError, ValueError, KeyError, TypeError, OverflowError) as e:
+                return self.respond(json.dumps(dict(error=str(e) or '导出键位失败'), ensure_ascii=False).encode(), code=400)
+            except Exception:
+                traceback.print_exc()
+                return self.respond(b'{"error":"keybind export failed"}', code=500)
+        if self.path == '/api/keybinds/install-addon':
+            if self.headers.get('X-Goldvein-Sync') != '1':
+                return self.send_error(403)
+            if self.headers.get('Content-Length', '0') != '0' or self.headers.get('Transfer-Encoding'):
+                return self.send_error(400)
+            try:
+                dest = keybinds.install_goldvein_sync()
+                return self.respond(json.dumps(dict(ok=True, path=str(dest), version='1.1.0'), ensure_ascii=False).encode())
+            except (OSError, ValueError) as e:
+                return self.respond(json.dumps(dict(error=str(e)), ensure_ascii=False).encode(), code=400)
+            except Exception:
+                traceback.print_exc()
+                return self.respond(b'{"error":"addon install failed"}', code=500)
         if self.path!='/api/import' or self.headers.get('X-Goldvein-Import')!='1':
             return self.send_error(403)
         size=self.headers.get('Content-Length','')
@@ -1022,7 +1139,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not url.path.startswith('/api/'):
                 return self.send_error(404)
+            if url.path == '/api/raid-update-status':
+                return self.respond(json.dumps(self.server.raid_status()).encode())
+            if url.path == '/api/ah-update-status':
+                return self.respond(json.dumps(self.server.ah_status()).encode())
             response = self.server.terminal.route(url.path,dict(parse_qsl(url.query,max_num_fields=40)))
+            if url.path in ('/api/state', '/api/sync') and hasattr(self.server, 'raid_status'):
+                response['raidSync'] = self.server.raid_status()
+                response['ahSync'] = self.server.ah_status()
             self.respond(json.dumps(response,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode())
         except (ValueError,KeyError,OverflowError):
             self.respond(b'{"error":"invalid request"}',code=400)
@@ -1038,12 +1162,101 @@ class Handler(BaseHTTPRequestHandler):
 
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = os.name!='nt'
+    sync_tips = False
 
     def server_bind(self):
         self.db_lock = threading.Lock()
+        self.raid_lock = threading.Lock()
+        self.raid_error = ''
+        self.ah_lock = threading.Lock()
+        self.tips_lock = threading.Lock()
+        self.ah_message = ''
+        self.ah_error = ''
         if os.name=='nt':
             self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
         super().server_bind()
+
+    def raid_status(self):
+        return dict(running=self.raid_lock.locked(), error=self.raid_error, tips=self.sync_tips,
+                    revision=self.terminal.raid_prices.revision)
+
+    def ah_status(self):
+        return dict(running=self.ah_lock.locked(), message=self.ah_message, error=self.ah_error)
+
+    def write_tips(self):
+        with self.tips_lock:
+            term = self.terminal
+            with term.lock:
+                quotes, sources = term.raid_prices.quotes, term.raid_prices.sources
+            sync_tips.install(quotes, sources, term.encyclopedia(), term.halls())
+
+    def schedule_tips_sync(self):
+        if not self.sync_tips:
+            return
+        def run():
+            try:
+                self.write_tips()
+            except Exception:
+                traceback.print_exc()
+        threading.Thread(target=run, daemon=True).start()
+
+    def start_ah_update(self):
+        if not self.ah_lock.acquire(blocking=False):
+            return
+        self.ah_error = ''
+        self.ah_message = '正在检查 AH 行情版本'
+
+        def progress(message):
+            self.ah_message = message
+
+        def run():
+            try:
+                added, notes = ah_prices.update(progress)
+                term = self.terminal
+                with term.lock:
+                    term.invalidate()
+                    term.ah_notes = notes
+                self.ah_message = f'新增 {added} 份网络 AH 行情' if added else '网络 AH 暂无新版本'
+                if self.sync_tips and added:
+                    try:
+                        self.write_tips()
+                    except Exception:
+                        self.ah_error = 'AH 行情已更新，插件同步失败，请检查启动窗口'
+                        traceback.print_exc()
+                print(self.ah_message, *notes, flush=True)
+            except Exception:
+                self.ah_error = 'AH 同步失败，保留已有网络行情，请检查启动窗口'
+                traceback.print_exc()
+            finally:
+                self.ah_lock.release()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def start_raid_update(self):
+        if not self.raid_lock.acquire(blocking=False):
+            return
+        self.raid_error = ''
+
+        def run():
+            try:
+                term = self.terminal
+                update_raid_prices.update(term.raid_prices.cache)
+                with term.lock:
+                    term.raid_prices.refresh()
+            except Exception:
+                self.raid_error = '金团价格更新失败，已保留上次数据'
+                traceback.print_exc()
+            else:
+                if self.sync_tips:
+                    try:
+                        self.write_tips()
+                    except Exception:
+                        self.raid_error = '金团价格已读取，金脉装备提示同步失败，请检查启动窗口'
+                        traceback.print_exc()
+            finally:
+                self.raid_lock.release()
+
+        threading.Thread(target=run, daemon=True).start()
 
     def sync_database(self):
         version = build_db.installed_version(ROOT)
@@ -1058,7 +1271,9 @@ class LocalServer(ThreadingHTTPServer):
                 raise ValueError('客户端版本发生变化，请等待战网更新完成后重试。')
             old = self.terminal
             with old.lock:
-                fresh.lock, fresh.monitor, fresh.notes = old.lock, old.monitor, old.notes
+                fresh.lock, fresh.monitor = old.lock, old.monitor
+                fresh.local_notes, fresh.ah_notes, fresh.on_local_scan = old.local_notes, old.ah_notes, old.on_local_scan
+                fresh.raid_prices = old.raid_prices
                 fresh.worker.start()
                 try:
                     staged.replace(DB)
@@ -1077,22 +1292,41 @@ def main():
     parser.add_argument('--host',default=None)
     parser.add_argument('--tailscale',action='store_true')
     parser.add_argument('--open',action='store_true')
+    parser.add_argument('--sync-tips', action='store_true', help='更新金团价格时同步 GoldveinTips')
     args = parser.parse_args()
     bind = args.host or ('0.0.0.0' if args.tailscale else '127.0.0.1')
     url = f'http://127.0.0.1:{args.port}/'
     try:
         server = LocalServer((bind,args.port),Handler)
     except OSError:
-        from urllib.request import build_opener, ProxyHandler
-        with build_opener(ProxyHandler({})).open(url+'api/state',timeout=15) as response:
-            if 'scans' in json.load(response):
+        from urllib.request import build_opener, ProxyHandler, Request
+        client = build_opener(ProxyHandler({}))
+        with client.open(url+'api/state',timeout=15) as response:
+            state = json.load(response)
+            if 'scans' in state:
+                if args.sync_tips and ('ahSync' not in state or not state.get('raidSync', {}).get('tips')):
+                    # An older or read-only instance may already own the port.
+                    try:
+                        sync_tips.sync_once()
+                    except Exception:
+                        print('金脉装备提示同步失败，仍可使用交易台', flush=True)
+                        traceback.print_exc()
+                elif 'raidSync' in state:
+                    for endpoint in (['raid', 'ah'] if 'ahSync' in state else ['raid']):
+                        req = Request(url+'api/update-'+endpoint+'-prices', data=b'',
+                                      headers={'Origin':url.rstrip('/'), 'X-Goldvein-Sync':'1'})
+                        client.open(req, timeout=5).close()
                 if args.open:
                     webbrowser.open(url)
                 return
         raise
     server.allow_tailscale = args.tailscale
+    server.sync_tips = args.sync_tips
     server.terminal = Terminal()
+    server.terminal.on_local_scan = server.schedule_tips_sync
     server.terminal.worker.start()
+    server.start_raid_update()
+    server.start_ah_update()
     note = '（已放行 Tailscale 100.64.0.0/10）' if args.tailscale else ''
     print('金脉交易台',url+note,'按 Ctrl+C 停止',flush=True)
     if args.open:

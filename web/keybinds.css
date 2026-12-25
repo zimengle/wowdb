@@ -1,0 +1,271 @@
+/* Action Bar & Keybind Hall (动作条与键位) — Classic WoW Bronze & Gold Theme */
+.kb-top{padding:15px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:12px}
+.kb-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.kb-cls-row,.kb-spec-row,.kb-preset-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+.kb-cls-btn{
+  height:32px;padding:0 12px;font-size:13px;border-radius:3px;
+  background:var(--btn-bg);border:1px solid #594326;color:var(--cls-c,#dfd4c1);
+  display:inline-flex;align-items:center;gap:6px;font-weight:600;
+}
+.kb-cls-btn i{width:8px;height:8px;border-radius:50%;background:var(--cls-c,#f0b95b);box-shadow:0 0 6px var(--cls-c,#f0b95b)}
+.kb-cls-btn:hover{border-color:var(--cls-c,#c89c56);background:var(--btn-hover)}
+.kb-cls-btn.active{
+  background:var(--btn-crimson);border-color:var(--cls-c,var(--gold));
+  box-shadow:inset 0 0 0 1px rgba(245,200,76,.35);color:#fff;
+}
+
+.kb-spec-btn{
+  height:32px;padding:0 13px;font-size:13px;border-radius:3px;
+  background:var(--btn-bg);border:1px solid #594326;color:#d6c7ae;
+  display:inline-flex;align-items:center;gap:7px;
+}
+.kb-spec-btn:hover{color:var(--gold-hi);border-color:#9e773e;background:var(--btn-hover)}
+.kb-spec-btn.active{color:var(--gold-hi);background:var(--btn-crimson);border-color:#a88044;font-weight:650}
+.kb-role-tag{
+  font-size:11px;padding:1px 6px;border-radius:2px;font-weight:600;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#c7b79c;
+}
+.kb-role-tag.tank{color:#6ad4e8;border-color:rgba(106,212,232,.35);background:rgba(106,212,232,.1)}
+.kb-role-tag.heal{color:#52d9af;border-color:rgba(82,217,175,.35);background:rgba(82,217,175,.1)}
+.kb-role-tag.dps{color:#f3be70;border-color:rgba(243,190,112,.35);background:rgba(243,190,112,.1)}
+
+.kb-preset-bar{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+  padding-top:10px;border-top:1px solid #44331d;
+}
+.kb-preset-btn{
+  height:30px;padding:0 12px;font-size:12.5px;border-radius:3px;
+  background:#17110b;border:1px solid #594326;color:#c7b79c;
+}
+.kb-preset-btn:hover{color:var(--gold-hi);border-color:#9e773e}
+.kb-preset-btn.active{background:#2d2011;border-color:var(--gold);color:var(--gold-hi);font-weight:650}
+
+.kb-summary{
+  padding:12px 15px;border-radius:3px;background:var(--inset);border:1px solid #4e3b22;
+  box-shadow:var(--well-shadow);font-size:13px;line-height:1.65;color:#dfd4c1;
+  display:flex;flex-direction:column;gap:6px;
+}
+.kb-summary-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.kb-summary-head b{color:var(--gold);font-size:14px}
+.kb-stance-tip{font-size:12.5px;color:#f3be70;background:rgba(243,190,112,.08);border-left:3px solid #f0b95b;padding:6px 10px;border-radius:2px}
+.kb-strafe-tip{font-size:12px;color:var(--muted)}
+
+/* Main Workspace Grid: Action Bars + Inspector / Import */
+.kb-main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+@media(max-width:1180px){.kb-main{grid-template-columns:1fr}}
+
+/* WoW 3-Row Action Bars */
+.kb-bars-card{padding:16px 18px;display:flex;flex-direction:column;gap:16px}
+.kb-bars-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.kb-bars-head h2{font-size:15.5px;color:var(--gold);font-weight:650;margin:0}
+.kb-bars-hint{font-size:12px;color:var(--muted)}
+
+.kb-bar-block{
+  background:#110d09;border:1px solid #4c3921;border-radius:4px;padding:12px 13px;
+  box-shadow:inset 0 1px 0 rgba(255,216,130,.05);
+}
+.kb-bar-title{
+  display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px;
+  margin-bottom:10px;
+}
+.kb-bar-title b{font-size:13.5px;color:var(--gold-hi)}
+.kb-bar-title small{font-size:12px;color:var(--muted)}
+
+.kb-slot-grid{
+  display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;
+}
+@media(max-width:960px){.kb-slot-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:520px){.kb-slot-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+.kb-slot{
+  position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;
+  padding:5px 3px 6px;border-radius:4px;cursor:pointer;user-select:none;
+  background:linear-gradient(180deg,#1f170f,#120d08);
+  border:1px solid #594326;color:var(--fg);transition:border-color .12s,transform .12s,box-shadow .12s;
+}
+.kb-slot::after{
+  content:"";position:absolute;left:4px;right:4px;bottom:0;height:2.5px;border-radius:2px;
+  background:var(--rc,#9daec0);opacity:.85;
+}
+.kb-slot:hover,.kb-slot.hi{
+  border-color:var(--gold);transform:translateY(-1px);
+  box-shadow:0 0 0 1px rgba(245,200,76,.45),0 6px 14px rgba(0,0,0,.45);
+  z-index:2;
+}
+.kb-slot.selected{
+  border-color:var(--gold-hi);
+  background:linear-gradient(180deg,#332312,#1c130a);
+  box-shadow:0 0 0 2px rgba(245,200,76,.55);
+}
+.kb-slot.capturing{
+  border-color:#52d9af;
+  box-shadow:0 0 0 2px rgba(82,217,175,.65);
+  animation:kbPulse 1s infinite alternate;
+}
+.kb-slot.drag-over{
+  border-color:#4fd6ff;box-shadow:0 0 0 2px rgba(79,214,255,.7);
+}
+@keyframes kbPulse{from{box-shadow:0 0 0 1px rgba(82,217,175,.45)}to{box-shadow:0 0 0 3px rgba(82,217,175,.9)}}
+
+.kb-ico-wrap{
+  position:relative;width:44px;height:44px;border-radius:3px;overflow:hidden;
+  border:1.5px solid #7d5e32;background:#0a0806;box-shadow:inset 0 0 6px rgba(0,0,0,.8);
+}
+.kb-ico-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+.kb-key-cap{
+  position:absolute;top:1px;right:1px;padding:1px 4px;border-radius:2px;
+  background:rgba(8,7,6,.88);border:1px solid rgba(245,200,76,.45);
+  color:#fff4c8;font:700 10.5px/1.15 "Segoe UI",monospace;letter-spacing:-.2px;
+  text-shadow:0 1px 2px #000;max-width:42px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.kb-key-cap.empty{color:#887a67;border-color:#4d3e2b}
+.kb-m-tag{
+  position:absolute;left:1px;bottom:1px;padding:0 3px;border-radius:2px;
+  background:rgba(66,135,245,.92);color:#fff;font:700 9px/1.25 sans-serif;
+}
+.kb-slot-nm{
+  font-size:11px;line-height:1.2;color:#e5dac7;text-align:center;
+  width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px;
+}
+
+/* Role Legend */
+.kb-legend{display:flex;flex-wrap:wrap;gap:8px 12px;padding-top:4px;font-size:12px;color:var(--muted)}
+.kb-legend-item{display:inline-flex;align-items:center;gap:5px}
+.kb-legend-item i{width:9px;height:9px;border-radius:2px;background:var(--rc)}
+
+/* Interactive Left-Hand Keyboard Heatmap */
+.kb-kbd-card{padding:14px 16px;margin-top:16px}
+.kb-kbd-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.kb-kbd-head h3{font-size:14px;color:var(--gold);margin:0;font-weight:650}
+.kb-mod-tabs{display:flex;gap:5px}
+.kb-mod-btn{
+  height:25px;padding:0 9px;font-size:11.5px;border-radius:3px;
+  background:#17110b;border:1px solid #594326;color:#c7b79c;
+}
+.kb-mod-btn.active{background:var(--btn-crimson);border-color:var(--gold);color:var(--gold-hi);font-weight:650}
+
+.kb-kbd-wrap{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.kb-kbd-rows{display:flex;flex-direction:column;gap:5px;flex:1;min-width:320px}
+.kb-kbd-row{display:flex;gap:5px;align-items:stretch}
+.kb-kbd-row.r-fn{margin-bottom:4px}
+.kb-kbd-row.r-q{padding-left:18px}
+.kb-kbd-row.r-a{padding-left:28px}
+.kb-kbd-row.r-z{padding-left:44px}
+.kb-kbd-row.r-sp{padding-left:56px}
+
+.kb-key{
+  min-width:50px;height:44px;padding:3px 5px;border-radius:4px;
+  background:#14100b;border:1px solid #3f3120;color:#7a6c59;
+  display:flex;flex-direction:column;justify-content:space-between;position:relative;
+  transition:border-color .12s,transform .12s,background .12s;
+}
+.kb-key.wide{min-width:168px}
+.kb-key.move{background:#1b1712;border-color:#5b4b36;color:#b8aa96}
+.kb-key.bound{
+  background:linear-gradient(180deg,color-mix(in srgb,var(--rc) 24%,#19130c),#120e09);
+  border-color:color-mix(in srgb,var(--rc) 75%,#594326);color:#f3ebd9;cursor:pointer;
+}
+.kb-key.bound:hover,.kb-key.hi{
+  border-color:var(--gold-hi);transform:translateY(-1px);
+  box-shadow:0 0 0 1px rgba(245,200,76,.5);
+}
+.kb-key-top{font:700 10.5px/1 "Segoe UI",monospace;opacity:.92}
+.kb-key-sub{font-size:10px;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:62px;color:#fff}
+.kb-key.wide .kb-key-sub{max-width:154px}
+
+.kb-mouse-box{
+  display:flex;flex-direction:column;gap:6px;min-width:128px;
+  padding:8px 10px;border-radius:4px;background:#110d09;border:1px solid #44331d;
+}
+.kb-mouse-box small{font-size:11px;color:var(--muted);font-weight:600}
+
+/* Right Column: Slot Inspector + Import Panel */
+.kb-side{display:flex;flex-direction:column;gap:14px}
+.kb-inspector,.kb-import{padding:15px 16px}
+.kb-inspector h3,.kb-import h3{font-size:14.5px;color:var(--gold);margin:0 0 10px;font-weight:650;display:flex;align-items:center;justify-content:space-between;gap:8px}
+
+.kb-ins-head{display:flex;gap:11px;align-items:center;margin-bottom:10px}
+.kb-ins-ico{width:46px;height:46px;border-radius:4px;border:1.5px solid #8a6838;overflow:hidden;flex-shrink:0;background:#0a0806}
+.kb-ins-ico img{width:100%;height:100%;object-fit:cover;display:block}
+.kb-ins-title{min-width:0;flex:1}
+.kb-ins-title b{display:block;font-size:15px;color:var(--gold-hi)}
+.kb-ins-title small{font-size:12px;color:var(--muted)}
+
+.kb-ins-tip{
+  padding:9px 11px;border-radius:3px;background:var(--inset);border:1px solid #4c3921;
+  font-size:12.5px;line-height:1.6;color:#e5dac7;margin-bottom:10px;
+}
+.kb-ins-desc{font-size:12px;line-height:1.55;color:#b8aa96;margin-bottom:10px;max-height:84px;overflow:auto}
+.kb-ins-meta{display:flex;flex-direction:column;gap:5px;font-size:12px;margin-bottom:10px}
+.kb-ins-meta div{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed #3a2c1a}
+.kb-ins-meta span:first-child{color:var(--muted)}
+.kb-ins-meta code{font-family:Consolas,monospace;color:var(--gold-hi)}
+
+.kb-ins-btns{display:flex;flex-wrap:wrap;gap:6px}
+.kb-ins-btns button{height:30px;padding:0 11px;font-size:12.5px}
+
+/* Import Tabs */
+.kb-imp-tabs{display:flex;gap:5px;margin-bottom:11px}
+.kb-imp-tab{
+  flex:1;height:30px;padding:0 8px;font-size:12px;border-radius:3px;
+  background:#17110b;border:1px solid #594326;color:#c7b79c;
+}
+.kb-imp-tab.active{background:var(--btn-crimson);border-color:var(--gold);color:var(--gold-hi);font-weight:650}
+
+.kb-code-box{
+  width:100%;min-height:88px;max-height:140px;padding:8px 10px;border-radius:3px;
+  background:#0d0a07;border:1px solid #4e3b22;color:#e9dfc9;
+  font:11.5px/1.45 Consolas,monospace;resize:vertical;box-sizing:border-box;
+}
+.kb-steps{margin:10px 0;padding-left:18px;font-size:12px;line-height:1.7;color:#d6c7ae}
+.kb-steps code{color:var(--gold-hi);background:#221910;padding:1px 5px;border-radius:2px;font-family:Consolas,monospace}
+
+.kb-imp-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.kb-imp-actions button,.kb-imp-actions a.btn-link{
+  height:32px;padding:0 12px;font-size:12.5px;display:inline-flex;align-items:center;gap:5px;
+  text-decoration:none;border-radius:3px;
+}
+.kb-run-list{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.kb-run-item{
+  background:#0e0b07;border:1px solid #483620;border-radius:3px;padding:8px 9px;
+  display:flex;flex-direction:column;gap:6px;
+}
+.kb-run-item-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--gold)}
+.kb-run-item code{
+  font:11px/1.45 Consolas,monospace;color:#dfd4c1;word-break:break-all;
+  background:#16100a;padding:5px 7px;border-radius:2px;border:1px solid #382a18;
+}
+
+/* Bottom Sections: Curated Macros + Muscle Memory Rules */
+.kb-bottom{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-top:16px}
+@media(max-width:1020px){.kb-bottom{grid-template-columns:1fr}}
+.kb-macros-card,.kb-rules-card{padding:15px 18px}
+.kb-macros-card h3,.kb-rules-card h3{font-size:14.5px;color:var(--gold);margin:0 0 11px;font-weight:650}
+
+.kb-macro-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.kb-macro-item{
+  background:#110d09;border:1px solid #483620;border-radius:4px;padding:10px 12px;
+  display:flex;flex-direction:column;gap:7px;
+}
+.kb-macro-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.kb-macro-left{display:flex;align-items:center;gap:8px;min-width:0}
+.kb-macro-left img{width:26px;height:26px;border-radius:3px;border:1px solid #7d5e32}
+.kb-macro-left b{font-size:13px;color:var(--gold-hi)}
+.kb-macro-left small{display:block;font-size:11px;color:var(--muted)}
+.kb-macro-code{
+  margin:0;padding:7px 8px;border-radius:3px;background:#0a0806;border:1px solid #3a2c1a;
+  font:11.5px/1.45 Consolas,monospace;color:#dfd4c1;white-space:pre-wrap;word-break:break-word;
+}
+
+.kb-rules-list{display:flex;flex-direction:column;gap:7px}
+.kb-rule-row{
+  display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:3px;
+  background:#110d09;border:1px solid #42311d;border-left:3px solid var(--rc,#f0b95b);
+}
+.kb-rule-k{
+  min-width:92px;font:700 12px/1.35 "Segoe UI",monospace;color:var(--gold-hi);
+  background:#221910;border:1px solid #594326;border-radius:3px;padding:3px 7px;text-align:center;flex-shrink:0;
+}
+.kb-rule-b b{display:block;font-size:12.5px;color:#f3ebd9;margin-bottom:2px}
+.kb-rule-b small{font-size:11.5px;color:var(--muted);line-height:1.45;display:block}

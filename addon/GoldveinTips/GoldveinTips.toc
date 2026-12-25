@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: GoldveinTips |cffffcc66金脉装备参考|r
+## Notes: 金团成交区间、均价、同部位排名与兑换装备。输入 /gvt 查看同步信息。
+## Version: 1.0.0
+## OptionalDeps: GearInsight_Forever, DungeonsForever
+## SavedVariables: GoldveinTipsDB
+
+Data.lua
+GoldveinTips.lua

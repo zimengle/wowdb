@@ -247,9 +247,9 @@ function openCharPage(tab = '', push = true) {
   if (page !== 'char') {
     if (typeof ghDispose3D === 'function') ghDispose3D();
     page = 'char';
-    $('nav').querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === 'char'));
+    if (typeof syncNavActive === 'function') syncNavActive('char');
     $('title').textContent = pages.char;
-    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'gear', 'talents'].forEach(id => {
+    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'gear', 'talents', 'keybinds'].forEach(id => {
       if ($(id)) $(id).hidden = true;
     });
     if ($('char')) $('char').hidden = false;
@@ -473,6 +473,114 @@ function chSpecOptions(p) {
   return p.specs.map(s => opt(s.id, s.name + (s.id === p.detectedSpec ? '（自动识别）' : ''), s.id === p.activeSpec)).join('');
 }
 
+function chFmtStatVal(v, isPct) {
+  const n = Number(v || 0);
+  return isPct ? `${n.toFixed(1)}%` : count(Math.round(n));
+}
+
+function chRenderStatAudit(d) {
+  const sa = d.statAudit;
+  const p = d.profile;
+  if (!sa || !sa.available || !(sa.items || []).length) return '';
+
+  const stColor = st => ({ met: '#52d9af', close: '#edbb70', short: '#f18c84', info: '#88b5ff' }[st] || '#88b5ff');
+  const stMark = st => ({ met: '✓', close: '◐', short: '✕', info: '·' }[st] || '·');
+  const summaryBadge = sa.totalCount > 0
+    ? badge(`已达标 ${sa.metCount}/${sa.totalCount}`, stColor(sa.overallStatus))
+    : badge('属性优先级', '#edbb70');
+  const shortBadge = sa.shortCount > 0 ? badge(`${sa.shortCount} 项未达标`, '#f18c84') : '';
+  const metaParts = [];
+  if (sa.sampleCount > 0) metaParts.push(`对标 WCL 团本前 ${sa.topN} 均值（${count(sa.sampleCount)} 样本）`);
+  if (sa.sourceMeta?.from && sa.sourceMeta?.to) metaParts.push(`${sa.sourceMeta.from} ~ ${sa.sourceMeta.to}`);
+
+  const prioStrip = `<div class="ch-sa-prio">
+    <span class="ch-sa-prio-lbl">属性优先级</span>
+    <div class="ch-sa-chain">
+      ${sa.items.map((it, idx) => {
+        const curTxt = chFmtStatVal(it.cur, it.isPct);
+        const tgtTxt = it.hasTarget ? chFmtStatVal(it.target, it.isPct) : '—';
+        const tip = `${it.name}（优先级 #${it.priority}）：当前 ${curTxt}${it.hasTarget ? ' / 基准 ' + tgtTxt + ' · ' + it.statusLabel : ''}`;
+        return `${idx > 0 ? '<span class="ch-sa-arrow" aria-hidden="true">&gt;</span>' : ''}
+          <span class="ch-sa-chip st-${esc(it.status)}${it.isCore ? ' is-core' : ''}" title="${esc(tip)}">
+            <span class="ch-sa-rank">${it.priority}</span>
+            <b>${esc(it.name)}</b>
+            <span class="ch-sa-mark">${stMark(it.status)}</span>
+          </span>`;
+      }).join('')}
+    </div>
+  </div>`;
+
+  const rowsHtml = sa.items.map(it => {
+    const curTxt = chFmtStatVal(it.cur, it.isPct);
+    const tgtTxt = it.hasTarget ? chFmtStatVal(it.target, it.isPct) : '';
+    const loTxt = it.hasTarget ? chFmtStatVal(it.lo, it.isPct) : '';
+    const hiTxt = it.hasTarget ? chFmtStatVal(it.hi, it.isPct) : '';
+    const barPct = it.hasTarget ? Math.max(2, Math.min(100, (Math.max(0, it.ratio) / 1.25) * 100)) : 0;
+    let deltaHtml = '';
+    if (it.hasTarget) {
+      const tol = it.isPct ? 0.05 : 0.5;
+      if (it.diff > tol) deltaHtml = `<span class="up">超 +${chFmtStatVal(it.diff, it.isPct)}</span>`;
+      else if (it.diff < -tol) deltaHtml = `<span class="${it.status === 'short' ? 'down' : 'amber'}">差 ${chFmtStatVal(-it.diff, it.isPct)}</span>`;
+      else deltaHtml = `<span class="up">刚好达标</span>`;
+    }
+    return `<div class="ch-sa-row st-${esc(it.status)}${it.isCore ? ' is-core' : ''}">
+      <div class="ch-sa-top">
+        <div class="ch-sa-name">
+          <span class="ch-sa-idx">P${it.priority}</span>
+          <b>${esc(it.name)}</b>
+          ${it.isCore ? '<span class="ch-sa-core">核心</span>' : ''}
+        </div>
+        <span class="ch-sa-pill st-${esc(it.status)}">${stMark(it.status)} ${esc(it.statusLabel)}</span>
+      </div>
+      ${it.hasTarget ? `<div class="ch-sa-bar" title="蓝线为 WCL 前 ${sa.topN} 名平均值（100% 基准线）">
+        <div class="ch-sa-fill st-${esc(it.status)}" style="width:${barPct.toFixed(1)}%"></div>
+        <span class="ch-sa-goal"></span>
+      </div>
+      <div class="ch-sa-nums">
+        <span>当前 <b>${curTxt}</b> / 基准 <b class="ch-sa-tgt">${tgtTxt}</b> · ${deltaHtml}</span>
+        <span class="muted">前${sa.topN}区间 ${loTxt} ~ ${hiTxt}</span>
+      </div>` : `<div class="ch-sa-nums"><span>当前装备合计 <b>${curTxt}</b></span><span class="muted">暂无 60 级团本阈值</span></div>`}
+      <div class="ch-sa-desc">${esc(it.desc)}</div>
+    </div>`;
+  }).join('');
+
+  const conv = sa.conversions;
+  const convHtml = conv && (conv.primary || []).length ? `<div class="ch-sa-conv">
+    <div class="ch-sa-conv-head">
+      <h3>✦ ${esc(conv.title || (p.className + ' · ' + p.activeSpecName + '（60级属性换算）'))}</h3>
+      <small>随专精切换实时更新 · 含无限服专属天赋转化</small>
+    </div>
+    <div class="ch-sa-conv-grid">
+      ${conv.primary.map(c => `<div class="ch-sa-ctile${c.isPrimary ? ' is-primary' : ''}${!c.useful ? ' is-muted' : ''}">
+        <div class="ch-sa-ctile-head">
+          <b>${esc(c.label)}</b>
+          ${c.isPrimary ? '<span class="ch-sa-core">核心</span>' : (!c.useful ? '<span class="ch-sa-dim">非主力</span>' : '')}
+        </div>
+        <ul class="ch-sa-ceff">
+          ${(c.effects || []).map(ef => `<li>${esc(ef)}</li>`).join('')}
+        </ul>
+        ${(c.talents || []).length ? `<div class="ch-sa-tals">${c.talents.map(t => `<div class="ch-sa-tal${t.active ? ' active' : ''}">${t.active ? '✓ ' : '✦ '}${esc(t.text)}</div>`).join('')}</div>` : ''}
+      </div>`).join('')}
+    </div>
+    ${(conv.ratings || []).length ? `<div class="ch-sa-ratings"><span class="ch-sa-rt-lbl">60 级副属性等级换算：</span>${conv.ratings.map(r => `<span class="ch-sa-rt-pill">${esc(r)}</span>`).join('')}</div>` : ''}
+  </div>` : '';
+
+  return `<div class="box ch-card ch-sa-card">
+    <div class="ch-card-head">
+      <h2>属性优先级 &amp; 达标体检 ${summaryBadge}${shortBadge}</h2>
+      <div class="ch-sa-head-r">
+        <label class="ch-sa-spec">${esc(p.className)} <select data-ch-spec-sel aria-label="属性达标检查专精">${chSpecOptions(p)}</select></label>
+        ${metaParts.length ? `<small>${esc(metaParts.join(' · '))}</small>` : ''}
+      </div>
+    </div>
+    ${!sa.isMaxLevel ? `<div class="ch-sa-lvnote">${icon('info')}<span>当前角色 <b>Lv.${p.lvl}</b>，下方达标线按 60 级团本前 ${sa.topN} 均值统计；升级期间可先按属性优先级顺序挑选装备。</span></div>` : ''}
+    ${prioStrip}
+    <div class="ch-sa-grid">${rowsHtml}</div>
+    ${convHtml}
+    <div class="ch-sa-foot">${esc(sa.note)}</div>
+  </div>`;
+}
+
 function chRenderOverview(d) {
   const p = d.profile;
   const st = d.stats;
@@ -587,7 +695,7 @@ function chRenderOverview(d) {
         <button type="button" class="plain" data-ch-tab="upgrades">去查看升级推荐 ${icon('go')}</button>
       </div>
       ${missing.size ? `<div class="ch-ench-toolbar">
-        <label>${esc(p.className)} <select id="chSpecSel" aria-label="附魔推荐专精">${chSpecOptions(p)}</select></label>
+        <label>${esc(p.className)} <select data-ch-spec-sel aria-label="附魔推荐专精">${chSpecOptions(p)}</select></label>
         <span>${missing.size} 处缺失 · 点击方案查看材料</span>
       </div>` : ''}
       ${eqHtml}
@@ -602,7 +710,7 @@ function chRenderOverview(d) {
     </div>
   </div>`;
 
-  return heroHtml + `<div class="ch-grid2">${cdCard}${rightCol}</div>`;
+  return heroHtml + chRenderStatAudit(d) + `<div class="ch-grid2">${cdCard}${rightCol}</div>`;
 }
 
 function chRenderCdRow(c) {
@@ -668,22 +776,22 @@ function chRenderGrowthSvg(horizons) {
   const yTicks = [0, 0.5, 1].map(t => {
     const v = minV + t * (maxV - minV);
     const y = yAt(v);
-    return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#243043" stroke-dasharray="3 4"/>
-      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8b9cb5" font-size="11">${Math.round(v)}金</text>`;
+    return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#44331d" stroke-dasharray="3 4"/>
+      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a8987e" font-size="11">${Math.round(v)}金</text>`;
   }).join('');
 
   const dots = horizons.map((h, i) => {
     const [x, y] = pts[i];
-    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5" fill="#edbb70" stroke="#121822" stroke-width="2"/>
-      <text x="${x.toFixed(1)}" y="${(y - 9).toFixed(1)}" text-anchor="middle" fill="#f6d899" font-size="11" font-weight="600">${Math.round(vals[i])}金</text>
-      <text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="middle" fill="#9fb0c7" font-size="11.5">${esc(h.label)}</text>`;
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5" fill="#f5c84c" stroke="#140f0b" stroke-width="2"/>
+      <text x="${x.toFixed(1)}" y="${(y - 9).toFixed(1)}" text-anchor="middle" fill="#ffe07d" font-size="11" font-weight="600">${Math.round(vals[i])}金</text>
+      <text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="middle" fill="#bfb096" font-size="11.5">${esc(h.label)}</text>`;
   }).join('');
 
   return `<svg class="ch-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="未来 30 天资产成长预估曲线">
-    <defs><linearGradient id="chAstGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#edbb70" stop-opacity="0.32"/><stop offset="100%" stop-color="#edbb70" stop-opacity="0.02"/></linearGradient></defs>
+    <defs><linearGradient id="chAstGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f5c84c" stop-opacity="0.32"/><stop offset="100%" stop-color="#f5c84c" stop-opacity="0.02"/></linearGradient></defs>
     ${yTicks}
     <path d="${areaD}" fill="url(#chAstGrad)" stroke="none"/>
-    <path d="${lineD}" fill="none" stroke="#edbb70" stroke-width="2.4"/>
+    <path d="${lineD}" fill="none" stroke="#f5c84c" stroke-width="2.4"/>
     ${dots}
   </svg>`;
 }
@@ -1580,11 +1688,15 @@ document.addEventListener('change', async e => {
     chFetchAssistant(true);
     return;
   }
-  if (e.target.id === 'chSpecSel' || e.target.id === 'chStageSel') {
+  if (e.target.id === 'chSpecSel' || e.target.id === 'chStageSel' || e.target.matches('[data-ch-spec-sel]')) {
     const activeProf = chProfiles().find(x => x.id === chActiveId);
     if (!activeProf) return;
-    chSpecOverride = $('chSpecSel')?.value || chSpecOverride;
-    chStageOverride = $('chStageSel')?.value || chStageOverride;
+    if (e.target.id === 'chSpecSel' || e.target.matches('[data-ch-spec-sel]')) {
+      chSpecOverride = e.target.value || chSpecOverride;
+    }
+    if (e.target.id === 'chStageSel') {
+      chStageOverride = e.target.value || chStageOverride;
+    }
     chRenderNow(true);
     try {
       await chAnalyzeRaw(activeProf.raw, { persist: false, spec: chSpecOverride, stage: chStageOverride });

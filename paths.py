@@ -1,4 +1,4 @@
-"""Keep all application writes in Goldvein. Game paths are read-only sources."""
+"""Game data is read-only. Start also installs the generated GoldveinTips addon."""
 import os
 import sys
 from pathlib import Path

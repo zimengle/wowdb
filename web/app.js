@@ -13,7 +13,7 @@ const paths = {
   craft:'m10 6 4-4 7 7-4 4-2-2L5 21l-3-3L12 8zM7 6l3-3 2 1',
   vendor:'M20 6c0 4-16 4-16 0s16-4 16 0zm0 0v12c0 4-16 4-16 0V6m0 6c0 4 16 4 16 0',
   flip:'M4 7h16l-4-4m4 14H4l4 4',
-  close:'m6 6 12 12M6 18 18 6', go:'m9 6 6 6-6 6', back:'m15 6-6 6 6 6',
+  close:'m6 6 12 12M6 18 18 6', go:'m9 6 6 6-6 6', back:'m15 6-6 6 6 6', chev:'m6 9 6 6 6-6',
   copy:'M9 8h11v13H9zM5 16H3V3h12v2', plus:'M5 12h14M12 5v14',
   down:'M12 4v16m-6-6 6 6 6-6', up:'M12 20V4m-6 6 6-6 6 6',
   sort:'M8 20V4L4 8m12-4v16l4-4',
@@ -23,6 +23,7 @@ const paths = {
   db:'M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3Zm-9 3v6c0 1.66 4.03 3 9 3s9-1.34 9-3V6M3 12v6c0 1.66 4.03 3 9 3s9-1.34 9-3v-6',
   gear:'M12 3l7 3v5c0 4.9-3 8.9-7 10-4-1.1-7-5.1-7-10V6l7-3Z',
   talents:'M12 3v5m0 0-5 4m5-4 5 4M7 12v7m10-7v7M12 14v7M5 19h4m6 0h4',
+  keybinds:'M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm3 4h2m3 0h2m3 0h2M6 14h2m3 0h7',
   char:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0'
 };
 const icon = k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
@@ -191,7 +192,65 @@ function renderRecipeSource(src,p){
 }
 const kinds={craft:'制作出售',vendor:'卖店套利',flip:'低买转卖'};
 const accents={craft:'#f3be70',vendor:'#5fdab9',flip:'#8eb5ff'};
-const pages={radar:'交易机会',chart:'市场行情',trend:'价格走势',level:'专业冲点',db:'数据库',gear:'配装大厅',talents:'天赋大厅',char:'我的角色',star:'我的关注',review:'快照复盘',book:'交易记录'};
+const pages={db:'数据库',gear:'配装大厅',char:'我的角色',radar:'交易机会',chart:'市场行情',trend:'价格走势',star:'我的关注',review:'快照复盘',book:'交易记录',talents:'天赋大厅',keybinds:'动作条与键位',level:'专业冲点'};
+const NAV_TREE=[
+  {page:'db',label:'数据库',icon:'db'},
+  {page:'gear',label:'配装大厅',icon:'gear'},
+  {page:'char',label:'我的角色',icon:'char'},
+  {
+    id:'ah',label:'拍卖交易',icon:'radar',
+    items:[
+      {page:'radar',label:'交易机会',desc:'制作、卖店与翻卖套利'},
+      {page:'chart',label:'市场行情',desc:'全物品报价与挂单深度'},
+      {page:'trend',label:'价格走势',desc:'历史曲线与低价筛查'},
+      {sep:true},
+      {page:'star',label:'我的关注',desc:'常看物品与快捷采购'},
+      {page:'review',label:'快照复盘',desc:'跨快照信号回测验证'},
+      {page:'book',label:'交易记录',desc:'已完成成交与盈亏账本'},
+    ]
+  },
+  {
+    id:'build',label:'天赋与专业',icon:'talents',
+    items:[
+      {page:'talents',label:'天赋大厅',desc:'全职业模拟器与推荐配点'},
+      {page:'keybinds',label:'动作条与键位',desc:'28 天赋推荐键位与一键导入游戏'},
+      {page:'level',label:'专业冲点',desc:'13 专业低成本冲级路线'},
+    ]
+  },
+];
+function closeNavMenus(){
+  document.querySelectorAll('#nav .nav-group.open').forEach(g=>{
+    g.classList.remove('open');
+    g.querySelector('.nav-trigger')?.setAttribute('aria-expanded','false');
+  });
+}
+function renderNav(){
+  const host=$('nav');
+  if(!host)return;
+  host.innerHTML=NAV_TREE.map(entry=>{
+    if(entry.page){
+      return `<button data-page="${entry.page}" class="nav-top ${page===entry.page?'active':''}">${icon(entry.icon)}<span>${entry.label}</span></button>`;
+    }
+    const activeChild=entry.items.find(it=>it.page===page);
+    return `<div class="nav-group" data-nav-group="${entry.id}">
+      <button type="button" class="nav-top nav-trigger ${activeChild?'active':''}" data-nav-toggle="${entry.id}" aria-haspopup="menu" aria-expanded="false">${icon(entry.icon)}<span>${entry.label}</span><span class="nav-chev">${icon('chev')}</span></button>
+      <div class="nav-menu" role="menu">${entry.items.map(it=>it.sep?'<div class="nav-sep" role="separator"></div>':
+        `<button type="button" role="menuitem" class="nav-item ${page===it.page?'active':''}" data-page="${it.page}">${icon(it.page)}<span><b>${it.label}</b><small>${it.desc}</small></span></button>`
+      ).join('')}</div>
+    </div>`;
+  }).join('');
+}
+function syncNavActive(target=page){
+  const host=$('nav');
+  if(!host)return;
+  if(!host.children.length){renderNav();return;}
+  closeNavMenus();
+  host.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===target));
+  host.querySelectorAll('.nav-group').forEach(g=>{
+    const hit=Boolean(g.querySelector(`.nav-item[data-page="${target}"]`));
+    g.querySelector('.nav-trigger')?.classList.toggle('active',hit);
+  });
+}
 const qColors=['#9198a3','#bec6cf','#53b77c','#579df8','#aa7ae8','#e99e58'];
 const pic = (r,opts={})=>`<span class="articon${opts.mini?' mini':''}" data-tt-item="${r.id}"${opts.spell!=null?` data-tt-spell="${opts.spell}"`:''}${opts.plan?` data-tt-plan="${esc(opts.plan)}"`:''}${opts.combo!=null?` data-tt-combo="${opts.combo}"`:''} style="--q:${qColors[r.quality]||'#526079'}"><img loading="lazy" src="/icons/${r.icon||0}.png" alt=""></span>`;
 const miniPic = (id,opts={})=>pic(items[id]||{id,icon:opts.icon||0,quality:opts.quality??1},{...opts,mini:true});
@@ -341,7 +400,7 @@ async function copyText(text,msg,title='复制内容'){
   catch{dialog(title,'<pre style="white-space:pre-wrap">'+esc(text)+'</pre>')}
 }
 let state, snap, data, items={}, cfg=stored('cfg',{}), fav=new Set(stored('stars',[])), trades=stored('trades',[]);
-let page='radar',kind='all',prof='',risk='',cat='',sort='',desc=true,pg=1,rows=[],sel,detail,chart='levels',request=0,seq=0;
+let page='db',kind='all',prof='',risk='',cat='',sort='',desc=true,pg=1,rows=[],sel,detail,chart='levels',request=0,seq=0;
 let combo=null,comboGear=true,comboToken=0,comboKey='';
 let pendingSelKey='',applyingHash=false,lastAppliedHash=null;
 let timer;
@@ -355,7 +414,60 @@ async function api(route,params={}){
   if(!resp.ok)throw Error('请求失败，请检查参数和快照');
   return resp.json();
 }
-const marketName = m=>[m.ruleset,m.faction==='Horde'?'部落':m.faction==='Alliance'?'联盟':m.faction,m.realm].filter(Boolean).join(' · ');
+const isWebScan = m=>!!(m&&(m.ahMarket||(m.key&&m.key.startsWith('qd/'))));
+const snapSourceLabel = m=>!m?'拍卖行':(isWebScan(m)?(m.source||'网络行情'):'本机扫描');
+const marketName = m=>{
+  const fac=m.faction==='Horde'?'部落':m.faction==='Alliance'?'联盟':m.faction;
+  const tag=isWebScan(m)?(m.source||'网络行情'):(m.realm?m.realm+' · 本机完整':'本机完整');
+  return [m.ruleset,fac,tag].filter(Boolean).join(' · ');
+};
+function snapshotOptions(scans,current){
+  const local=[],remote=[];
+  scans.forEach((m,i)=>(isWebScan(m)?remote:local).push({m,i}));
+  const group=(label,list)=>list.length
+    ?`<optgroup label="${esc(label+'（'+list.length+'）')}">${list.map(({m,i})=>opt(i,marketName(m)+'   '+fmt(m.observedAt,true),m===current)).join('')}</optgroup>`
+    :'';
+  return group('本地完整扫描',local)+group('远程网络行情',remote);
+}
+let ahPoll;
+function showAhStatus(status){
+  clearTimeout(ahPoll);
+  const el=$('ahProgress');
+  el.textContent=status?.error||(status?.running?status.message:'');
+  el.hidden=!el.textContent;
+  $('sync').disabled=!!status?.running;
+  if($('syncWeb'))$('syncWeb').disabled=!!status?.running;
+  if(status?.running)ahPoll=setTimeout(async()=>{
+    try{
+      const current=await api('ah-update-status');
+      if(current.running)return showAhStatus(current);
+      await load();
+      toast(current.error||current.message);
+    }catch{showAhStatus({error:'AH 更新状态读取失败，请重试。'})}
+  },2000);
+}
+async function updateAH(silentOld=false){
+  if(!state?.ahSync){
+    if(!silentOld){
+      await load();
+      toast('当前服务版本较旧。双击 Start 可更新网络行情和插件。');
+    }
+    return;
+  }
+  $('sync').disabled=true;
+  if($('syncWeb'))$('syncWeb').disabled=true;
+  try{
+    const res=await fetch('/api/update-ah-prices',{method:'POST',headers:{'X-Goldvein-Sync':'1'},body:''});
+    if(!res.ok)throw Error();
+    const status=await res.json();
+    showAhStatus(status);
+    if(!status.running){await load();toast(status.error||status.message)}
+  }catch{showAhStatus({error:'未能启动网络 AH 更新，请检查本机服务。'})}
+}
+async function syncAll(){
+  await load(true);
+  if(state?.ahSync&&!state.ahSync.running)await updateAH(true);
+}
 let dbBusy=false, dbError='', dbChanged=false;
 function showDbStatus(){
   if(!state)return;
@@ -416,6 +528,8 @@ async function load(force=false){
     const next=await api(force?'sync':'state');
     if(state&&state.dbRevision!==next.dbRevision){dbChanged=true;showDbStatus();return}
     state=next;
+    showAhStatus(next.ahSync);
+    const pricesChanged=await syncRaidPrices(next.raidRevision,next.raidSync);
     let restored;
     try{
       restored=JSON.parse(sessionStorage.getItem('gv-db-reload'));
@@ -429,19 +543,21 @@ async function load(force=false){
     cfg={...state.defaults,...cfg};
     $('snapshot').hidden=!state.scans.length;
     if(!state.scans.length){
-      $('board').hidden=true;$('highlights').hidden=true;$('meta').textContent='等待首次扫描';
-      $('notice').hidden=false;$('notice').textContent='打开拍卖行，输入 /fah，完成后 /reload 写盘。也可在「导入管理」中批量导入已有存档。'+state.notes.join(' · ');
+      $('board').hidden=true;$('highlights').hidden=true;$('meta').textContent='等待拍卖行快照';
+      $('notice').hidden=false;$('notice').textContent=next.ahSync?.running?'正在获取千岛拍卖行报价，也可在游戏中打开拍卖行输入 /fah 并 /reload 导入完整本机快照。':'打开拍卖行输入 /fah 并 /reload 导入完整本机快照，或点击「同步行情」获取千岛网络报价。'+state.notes.join(' · ');
       if(!location.hash){navigate('db',{push:false});syncHash('replace')}
+      else if(pricesChanged&&page==='db')renderDb();
       return;
     }
-    const newest=state.scans.find(m=>m.key===prev?.key)||state.scans[0];
+    const preferredKey=(force&&state.added)?(state.scans.find(m=>!isWebScan(m))?.key||prev?.key):(prev?.key||stored('ahMarket',''));
+    const newest=(preferredKey&&state.scans.find(m=>m.key===preferredKey))||state.scans.find(m=>!isWebScan(m))||state.scans[0];
     snap=(restored&&state.scans.find(m=>m.key===restored.key&&m.observedAt===restored.ts))||
          (pinned&&state.scans.find(m=>m.key===prev.key&&m.observedAt===prev.observedAt))||newest;
-    $('snapshot').innerHTML=state.scans.map((m,i)=>opt(i,marketName(m)+'   '+fmt(m.observedAt,true),m===snap)).join('');
+    $('snapshot').innerHTML=snapshotOptions(state.scans,snap);
     await analyze();
-    if(force)toast(state.added?'已导入 '+state.added+' 份快照':'已核对磁盘，暂无更新的完整快照');
+    if(force&&state.added)toast('已导入 '+state.added+' 份本机快照');
   }catch(e){$('notice').hidden=false;$('notice').textContent=e.message+'。请确认本地服务正在运行。'}
-  finally{$('sync').disabled=false}
+  finally{$('sync').disabled=!!state?.ahSync?.running}
 }
 const args=()=>({key:snap.key,ts:snap.observedAt});
 async function analyze(preserve=true){
@@ -479,11 +595,12 @@ function art(kind){
   return `<svg class="art" viewBox="0 0 160 136" aria-hidden="true"><g opacity=".24">${[40,46,52,58,64,70,76].map(r=>`<circle cx="91" cy="69" r="${r}" stroke-dasharray="2 3"/>`).join('')}<path d="M0 120 156 12M16 132 160 32M4 95 140 0"/></g><path fill="currentColor" fill-opacity=".08" stroke-width="1.65" d="${motifs[kind]}"/></svg>`;
 }
 function render(){
-  $('nav').innerHTML=Object.entries(pages).map(([k,v])=>`<button data-page="${k}" class="${page===k?'active':''}">${icon(k)}${v}</button>`).join('');
+  if(!$('nav').children.length)renderNav();
+  else syncNavActive(page);
   if(page!=='db'&&typeof dbDispose3D==='function')dbDispose3D();
   if(page!=='gear'&&typeof ghDispose3D==='function')ghDispose3D();
   if(page!=='char'&&typeof chDispose3D==='function')chDispose3D();
-  if(page==='db'||page==='gear'||page==='talents'||page==='char'){
+  if(page==='db'||page==='gear'||page==='talents'||page==='keybinds'||page==='char'){
     $('title').textContent=pages[page];
     if(snap)updateAge();
     $('highlights').hidden=true;$('board').hidden=true;$('ledger').hidden=true;
@@ -491,6 +608,7 @@ function render(){
     $('db').hidden=page!=='db';
     if($('gear'))$('gear').hidden=page!=='gear';
     if($('talents'))$('talents').hidden=page!=='talents';
+    if($('keybinds'))$('keybinds').hidden=page!=='keybinds';
     if($('char'))$('char').hidden=page!=='char';
     if(page==='db'&&typeof renderDb==='function')renderDb();
     else if(page==='gear'&&typeof renderGearHall==='function'){
@@ -498,14 +616,15 @@ function render(){
       renderGearHall(same);
     }
     else if(page==='talents'&&typeof renderTalentHall==='function')renderTalentHall();
+    else if(page==='keybinds'&&typeof renderKeybindsHall==='function')renderKeybindsHall();
     else if(page==='char'&&typeof renderCharPage==='function')renderCharPage();
     return;
   }
   $('title').textContent=pages[page];
-  for(const id of ['db','gear','talents','char'])$(id).hidden=true;
+  for(const id of ['db','gear','talents','keybinds','char'])if($(id))$(id).hidden=true;
   if(!snap||!data)return;
   updateAge();
-  $('highlights').hidden=page!=='radar';$('board').hidden=['book','review','trend','level','db','gear','talents','char'].includes(page);$('ledger').hidden=page!=='book';
+  $('highlights').hidden=page!=='radar';$('board').hidden=['book','review','trend','level','db','gear','talents','keybinds','char'].includes(page);$('ledger').hidden=page!=='book';
   $('review').hidden=page!=='review';
   $('trend').hidden=page!=='trend';
   $('leveling').hidden=page!=='level';
@@ -614,6 +733,10 @@ function buildHash(){
     if(typeof thTotalSpent==='function'&&thTotalSpent()>0&&typeof thEncodeGif2==='function'&&typeof thData!=='undefined'&&thData){
       p.set('code',thEncodeGif2(thData.gi,thAlloc));
     }
+  }else if(page==='keybinds'){
+    if(typeof kbCls!=='undefined'&&kbCls)p.set('cls',kbCls);
+    if(typeof kbSpec!=='undefined'&&kbSpec)p.set('spec',kbSpec);
+    if(typeof kbPreset!=='undefined'&&kbPreset&&kbPreset!=='ergo')p.set('preset',kbPreset);
   }else if(page==='char'){
     if(typeof chTab!=='undefined'&&chTab&&chTab!=='overview')p.set('tab',chTab);
     if(typeof chActiveId!=='undefined'&&chActiveId)p.set('id',chActiveId);
@@ -640,7 +763,7 @@ function parseHash(raw=location.hash){
   const qi=s.indexOf('?');
   const rawPage=(qi===-1?s:s.slice(0,qi)).trim();
   const params=new URLSearchParams(qi===-1?'':s.slice(qi+1));
-  return {page:rawPage in pages?rawPage:'radar',params};
+  return {page:rawPage in pages?rawPage:'db',params};
 }
 function applyHash(initial=false){
   const cur=location.hash||'';
@@ -710,7 +833,7 @@ function applyHash(initial=false){
         }else{
           dbView='';dbId='';
           const tb=p.get('tab')||'overview';
-          dbTab=['overview','gear','items','quests','npcs','objects','spells','sets','t05','dungeons','raids','supplies','factions'].includes(tb)?tb:'overview';
+          dbTab=['overview','gear','items','quests','npcs','objects','spells','sets','t05','dungeons','raids','raid-prices','supplies','factions'].includes(tb)?tb:'overview';
           dbQuery=p.get('q')||'';
           dbSort=p.get('sort')||'';
           dbDesc=p.get('asc')!=='1';
@@ -726,10 +849,14 @@ function applyHash(initial=false){
       }
     }else if(page==='gear'){
       if(typeof ghCls!=='undefined'){
-        const c=p.get('cls');if(c)ghCls=c.toUpperCase();
-        const sp=p.get('spec');if(sp)ghSpec=sp;
-        const st=p.get('stage');ghStage=['p1','pre','lv50','lv40','lv30','lv20'].includes(st)?st:'p1';
-        ghViewMode=p.get('mode')==='matrix'?'matrix':'builder';
+        const hasUrlSel=p.has('cls')||p.has('spec')||p.has('stage')||p.has('mode');
+        if(hasUrlSel){
+          const c=p.get('cls');if(c){const nc=c.toUpperCase();if(nc!==ghCls)ghRaceManual=false;ghCls=nc;}
+          const sp=p.get('spec');if(sp)ghSpec=sp;
+          const st=p.get('stage');ghStage=['p1','pre','lv50','lv40','lv30','lv20'].includes(st)?st:(p.has('cls')?'p1':ghStage);
+          ghViewMode=p.get('mode')==='matrix'?'matrix':(p.has('cls')?'builder':ghViewMode);
+          if(typeof ghSavePref==='function')ghSavePref();
+        }
       }
     }else if(page==='talents'){
       if(typeof thCls!=='undefined'){
@@ -738,6 +865,12 @@ function applyHash(initial=false){
         const ct=p.get('cat')||'all';
         thCat=['all','pve','wcl','leveling','pvp','boss'].includes(ct)?ct:'all';
         thPendingCode=p.get('code')||'';
+      }
+    }else if(page==='keybinds'){
+      if(typeof kbCls!=='undefined'){
+        const c=p.get('cls');if(c)kbCls=c.toUpperCase();
+        const sp=p.get('spec');if(sp)kbSpec=sp;
+        const pr=p.get('preset');if(pr)kbPreset=pr;
       }
     }else if(page==='char'){
       if(typeof chTab!=='undefined'){
@@ -890,6 +1023,7 @@ function renderRows(){
   const start=(pg-1)*perPage,list=rows.slice(start,start+perPage);
   const oldKey=selKeyOf(sel);
   sel=list.find(p=>selKeyOf(p)===oldKey)||list[0];
+  const web=isWebScan(snap);
   const hdr=radar?[
       ['','物品 / 策略'],
       ['cost','投入'],
@@ -899,7 +1033,7 @@ function renderRows(){
       [tc?'econStress':'stress',tc?'扣时压测':'压测净利','optional'],
       ['','关注']
     ]:[
-      ['','物品 / 分类'],['low','最低价'],['median','中位价'],['units','在售量','compact-hide'],['change','较上次','optional'],['','关注']
+      ['','物品 / 分类'],['low','最低价'],web?['lots','挂单数']:['median','中位价'],['units','在售量','compact-hide'],['change','较上次','optional'],['','关注']
     ];
   $('rows').innerHTML=!list.length?empty(page==='star'&&!fav.size?'点击物品旁的星标，添加到关注清单':'没有符合条件的结果<br><button data-action="clear">清除筛选</button>'):
     `<div class="tablewrap"><table><thead><tr>${hdr.map(([k,label,c])=>{
@@ -921,7 +1055,7 @@ function renderRows(){
       const gphSub=p.cd>0?`冷却 ${cdText(p)} · ${dur(p.timeSec)}`:dur(p.timeSec);
       return `<tr tabindex="0" data-row="${start+i}" class="${p===sel?'selected':''}"><td>${info(r,tag,radar?{spell:p.spell,plan:keyOf(p)}:{})}</td>${radar?
         `<td class="num">${cash(p.cost)}</td><td class="num ${color(showP)}">${cash(showP,true)}${tc?`<small class="subnum">账面 ${exact(p.profit)}</small>`:''}</td><td class="num ${gphCls}">${gphCash(p.gph)}<small class="subnum">${esc(gphSub)}</small></td><td class="num compact-hide">${pc(p.roi)}</td><td class="num optional ${color(showS)}">${cash(showS,true)}</td>`:
-        `<td class="num">${cash(r.low||null)}</td><td class="num">${cash(r.median||null)}</td><td class="num compact-hide">${count(r.units)}</td><td class="num optional">${p.change==null?'—':pc(p.change)}</td>`}
+        `<td class="num">${cash(r.low||null)}</td><td class="num">${web?count(r.lots):cash(r.median||null)}</td><td class="num compact-hide">${count(r.units)}</td><td class="num optional">${p.change==null?'—':pc(p.change)}</td>`}
       <td>${star(p.id)}</td></tr>`;
     }).join('')}</tbody></table></div>`;
   const first=Math.max(1,Math.min(pg-2,totalPages-4));
@@ -938,7 +1072,7 @@ function drawPlot(){
   if(!depth&&(detail.series.length<2||detail.series.some(s=>s[1]==null))){
     el.innerHTML=empty(detail.series.length<2?'目前只有一份快照<br>下次同步后显示最低价走势':'部分时点没有报价，打开完整走势查看断点');return;
   }
-  if(depth&&!levels.length){el.innerHTML=empty('没有一口价报价');return;}
+  if(depth&&!levels.length){el.innerHTML=empty(isWebScan(snap)?'网络总览仅提供最低价和在售总量<br>暂无该时点的完整挂单深度':'没有一口价报价');return;}
   let total=0;
   let data=depth?levels.map(([price,qty])=>[price,total+=qty,qty]):detail.series.map(([ts,price])=>[ts,price]);
   if(depth){
@@ -959,12 +1093,12 @@ function drawPlot(){
   let ticks=data.length>2?[data[0],data[Math.floor(data.length/2)],data.at(-1)]:data;
   if(ticks.length===3&&(x(ticks[1][0])<left+85||x(ticks[1][0])>right-85))ticks.splice(1,1);
   el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${depth?'按单价累计的在售数量':'历次快照最低单价'}">
-  <defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#49d3ac" stop-opacity=".3"/><stop offset="1" stop-color="#49d3ac" stop-opacity=".02"/></linearGradient></defs>
-  ${[0,1,2,3].map(i=>`<path d="M${left} ${y(i*maxY/3)}H${right}" stroke="#303b4b" stroke-width="1" stroke-dasharray="3 4"/><text x="${left-7}" y="${y(i*maxY/3)+4}" text-anchor="end">${esc(yLabel(i*maxY/3))}</text>`).join('')}
+  <defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3ee07b" stop-opacity=".28"/><stop offset="1" stop-color="#3ee07b" stop-opacity=".02"/></linearGradient></defs>
+  ${[0,1,2,3].map(i=>`<path d="M${left} ${y(i*maxY/3)}H${right}" stroke="#44331d" stroke-width="1" stroke-dasharray="3 4"/><text x="${left-7}" y="${y(i*maxY/3)+4}" text-anchor="end">${esc(yLabel(i*maxY/3))}</text>`).join('')}
   <path d="${path} V${base} H${left}Z" stroke="none" fill="url(#shade)"/>
-  <path d="${path}" stroke="#54d6af" stroke-width="2.2"/>
+  <path d="${path}" stroke="#3ee07b" stroke-width="2.2"/>
   ${ticks.map(([a,b],i)=>`<text x="${x(a)}" y="146" text-anchor="${ticks.length===1?'middle':i===0?'start':i===ticks.length-1?'end':'middle'}">${esc(xLabel(a))}</text>`).join('')}
-  <circle id="cursor" r="4" cx="${x(maxX)}" cy="${y(data.at(-1)[1])}" fill="#53deaf" stroke="#163c37" stroke-width="3"/>
+  <circle id="cursor" r="4" cx="${x(maxX)}" cy="${y(data.at(-1)[1])}" fill="#3ee07b" stroke="#142b1c" stroke-width="3"/>
   </svg><div class="tip" hidden></div>`;
   const tip=el.querySelector('.tip');
   el.onpointermove=ev=>{
@@ -999,7 +1133,7 @@ function planDetails(p,r){
   if(p.spike)notes.push('目标价较近期历史加权中位价锚点暴涨约 '+count(p.spike)+' 倍，疑似扫货拉盘，已降权并移出推荐组合。');
   if(p.extremeSpread)notes.push('无冷却配方目标价超过单位成本 10 倍，价差异常大，已降权并移出推荐组合，建议先试卖少量。');
   if(p.lowLots)notes.push('当前拍卖行挂单不足 8 单，装备流动性偏低，已降权并移出推荐组合。');
-  if(p.thinBook)notes.push('当前拍卖行仅有 1 个价位档，易受单人改价或砸盘影响。');
+  if(p.thinBook)notes.push(isWebScan(snap)?'当前仅掌握最低挂单价，批量购买前请核对后续档位。':'当前拍卖行仅有 1 个价位档，易受单人改价或砸盘影响。');
   if(tc&&p.profit>0&&p.econProfit<=0)notes.push('按 '+cfg.hourlyGold+' 金/小时计，预计耗时 '+dur(p.timeSec)+' 折合时间成本 '+exact(p.timeCost)+'，已高于账面净利。');
   if(!p.vendor&&(tc?p.econStress<0:p.stress<0))notes.push('降价 '+cfg.shock+'% '+(tc?'扣时后':'')+'将亏损 '+exact(-(tc?p.econStress:p.stress))+'。');
   const subBlock=p.subcrafts?.length?`<details><summary>展开自制步骤（${p.subcrafts.length}）与原始采购（${p.rawMats.length}）</summary>
@@ -1054,14 +1188,15 @@ async function showDetail(){
   const mainP=plan?(tc?p.econProfit:p.profit):0;
   const effWage=plan?(p.cd>0&&p.activeGph!=null?p.activeGph:p.gph):null;
   const gphCls=plan?(p.gph==null?'muted':(tc&&effWage!=null&&effWage<cfg.hourlyGold*10000?'down':color(p.gph))):'';
+  const web=isWebScan(snap);
   $('detail').innerHTML=`<div class="split"><div class="item">${pic(r,plan?{spell:p.spell,plan:keyOf(p)}:{})}<div><h2>${esc(r.name)}</h2><div class="tags">${title}<small>#${r.id}</small></div></div></div>${star(r.id)}</div>
     <div class="summary">
      ${plan?`<div><small>${tc?'扣时净利':'估算净利'}</small><strong class="${color(mainP)}">${cash(mainP,true)}</strong>${tc?`<small>账面 ${exact(p.profit)}</small>`:''}</div><div><small>${p.cd>0?'冷却折合时薪':'折合时薪'}</small><strong class="${gphCls}">${gphCash(p.gph)}</strong><small>${p.cd>0?'冷却 '+cdText(p)+' · 实操 '+dur(p.timeSec):'约 '+dur(p.timeSec)}</small></div><div><small>投入回报率</small><strong>${pc(p.roi)}</strong></div>`:
      `<div><small>最低单价</small><strong>${cash(r.low||null)}</strong></div><div><small>卖店单价 · ${r.sellSource}</small><strong>${r.noVendorValue?'不可卖店':cash(r.sell||null)}</strong></div>`}
     </div>
-    <div class="metagrid"><div><small>最低价</small><b>${cash(r.low||null)}</b></div><div><small>加权中位价</small><b>${cash(r.median||null)}</b></div><div><small>在售件数</small><b>${count(r.units)}</b></div></div>
+    <div class="metagrid"><div><small>最低价</small><b>${cash(r.low||null)}</b></div>${web?`<div><small>挂单数</small><b>${count(r.lots)}</b></div>`:`<div><small>加权中位价</small><b>${cash(r.median||null)}</b></div>`}<div><small>在售件数</small><b>${count(r.units)}</b></div></div>
     <section class="part"><div class="sectiontitle"><h3>${chart==='levels'?'累计挂单深度':'最低价走势'}</h3><div class="chart-tabs">${['levels','history'].map((k,i)=>`<button data-chart="${k}" class="${chart===k?'active':''}">${i?'历史':'深度'}</button>`).join('')}<button data-trend="${r.id}" class="open-trend">走势 ${icon('go')}</button><button data-db-jump="${r.id}" class="open-trend">数据库 ${icon('go')}</button></div></div>
-    <div class="plot" id="plot"></div><div id="levels"></div></section>${plan?`<div id="recipeSource">${p.kind==='craft'&&p.learn?renderRecipeSource(p.learn,p):''}</div>`+planDetails(p,r):`<section class="part"><h3>市场数据</h3>${line('一口价挂单数',count(r.lots))}${line('25% / 75% 分位价',cash(r.q1)+' / '+cash(r.q3))}${line('最近一次最低价',cash(r.prior))}${line('有效报价种类',Math.max(1,r.variants))}${r.variants>1?note('此 ID 包含多个名称或词缀，请按下方具体变体核价。'):''}
+    <div class="plot" id="plot"></div><div id="levels"></div></section>${plan?`<div id="recipeSource">${p.kind==='craft'&&p.learn?renderRecipeSource(p.learn,p):''}</div>`+planDetails(p,r):`<section class="part"><h3>市场数据</h3>${line('一口价挂单数',count(r.lots))}${web?line('网络来源',esc(snap.source)):line('25% / 75% 分位价',cash(r.q1)+' / '+cash(r.q3))}${line('最近一次最低价',cash(r.prior))}${web?(r.randomSuffix?note('此 ID 包含多个名称或词缀，网络总览未区分具体变体。'):''):(line('有效报价种类',Math.max(1,r.variants))+(r.variants>1?note('此 ID 包含多个名称或词缀，请按下方具体变体核价。'):''))}
     <div class="actions"><button data-action="opps">查看相关方案</button><button data-action="record" class="gold">${icon('plus')}记一笔</button></div></section>`}
     <div id="variants"></div>`;
   try{
@@ -1072,10 +1207,28 @@ async function showDetail(){
     }
     const info=await api('item',iq);
     if(id!==seq||sel!==p)return;
+    if(web&&r.lots!==1)info.levels=[];
     detail=info;drawPlot();
     if($('recipeSource')&&info.recipeSource)$('recipeSource').innerHTML=renderRecipeSource(info.recipeSource,p);
     if($('buyLimit'))$('buyLimit').innerHTML=line('最高买入档位',exact(buyLimit(p)))+(p.nextPrice?line('清完低价后的下一档',exact(p.nextPrice)):'');
-    $('levels').innerHTML=`<details><summary>全部 ${info.levels.length} 档报价 · ${count(r.lots)} 条挂单</summary>${info.levels.map(([u,n,l])=>line(exact(u),count(n)+' 件 · '+l+' 单')).join('')}</details>`;
+    const showLevels=()=>`<details><summary>${web?'公开':'全部'} ${info.levels.length} 档报价 · ${web?'总计 ':''}${count(r.lots)} 条挂单</summary>${info.levels.map(([u,n,l])=>line(exact(u),count(n)+' 件 · '+l+' 单')).join('')}</details>`;
+    $('levels').innerHTML=info.levels.length?showLevels():'<small>多笔挂单按最低价一件估算可购量，批量购买请核价。</small>';
+    if(!info.levels.length&&snap.source==='千岛'&&state.ahSync&&!r.offAh){
+      const btn=document.createElement('button');
+      btn.textContent='查看千岛低价档位';
+      $('levels').append(btn);
+      btn.onclick=async()=>{
+        btn.disabled=true;
+        try{
+          const resp=await api('item',{...args(),id:r.id,depth:1});
+          if(sel!==p||id!==seq)return;
+          if(!resp.levels.length){btn.textContent=resp.message;return}
+          info.levels=resp.levels;
+          $('levels').innerHTML=showLevels();
+          drawPlot();
+        }catch{btn.disabled=false;toast('暂时无法读取档位')}
+      };
+    }
     if(info.variants.length>1)$('variants').innerHTML=`<details><summary>按名称查看变体</summary>${info.variants.map(([v,n,u])=>line(esc(v)+' × '+n,cash(u))).join('')}</details>`;
   }catch(e){if(id===seq)$('plot').textContent=e.message}
 }
@@ -1161,7 +1314,7 @@ function params(){
 }
 function sourceInfo(){
   if(!state)return;
-  dialog('数据与计算口径',`<p>金脉使用 zimengle/wowdb 的解析工具，从本机无限服客户端的 CASC 数据中提取物品和法术表。拍卖挂单来自 ForeverAH 扫描。</p>
+  dialog('数据与计算口径',`<p>金脉使用 zimengle/wowdb 的解析工具，从本机无限服客户端的 CASC 数据中提取物品和法术表。拍卖行支持双轨数据：游戏内 ForeverAH 完整扫描（含全部挂单档位、分位价和随机词缀）与千岛/无限图鉴网络行情（免扫码参考，独立保存）。</p>
     ${line('无限服客户端',esc(state.clientVersion||'未检测到'))}
     ${line('静态库版本',esc(state.origin.version||'外部数据库'))}
     <div class="actions"><button id="manualSyncDb" ${dbBusy?'disabled':''}>${icon('sync')} ${dbChanged?'刷新页面':'同步静态库'}</button><small>从本机客户端重新提取，保留行情和设置。</small></div>
@@ -1169,7 +1322,7 @@ function sourceInfo(){
     ${line('已核对配方',count(state.recipes))}
     ${line('已入库快照',count(state.scans.length))}
     ${state.watchlistMeta?.updatedAt?line('活跃度参考（静态）',esc(state.watchlistMeta.updatedAt)+' · 近 '+state.watchlistMeta.windowDays+' 天'):''}
-    ${snap&&data?line('当前快照',esc(marketName(snap))+' · '+fmt(snap.observedAt,true))+line('匹配 wowdb / 仍缺名称',count(data.matched)+' / '+count(data.unknown))+line('服务器返回 / 实际读取',count(+snap.expected)+' / '+count(+snap.rows)):''}
+    ${snap&&data?line('当前快照',esc(marketName(snap))+' · '+fmt(snap.observedAt,true))+line('匹配 wowdb / 仍缺名称',count(data.matched)+' / '+count(data.unknown))+line(isWebScan(snap)?'网络挂单 / 已读取':'服务器返回 / 实际读取',count(+snap.expected)+' / '+count(+snap.rows)):''}
     <section class="part"><h3>跨设备同步与备份</h3>
     ${line('同步状态',prefsSynced?`已连本机 SQLite（版本 r${count(state.prefsRev||0)}）`:'暂未同步（仅浏览器缓存）')}
     <p>策略参数、关注清单、交易记录与冲点进度自动保存在本机 SQLite，通过 Tailscale 换设备访问时会自动同步。</p>
@@ -1182,8 +1335,8 @@ function sourceInfo(){
     <p>转卖需买完整个低价区且下一档有足够支撑量，目标单价受下一档减 1 铜、加权 25% 分位价、无冷却制作成本上限及近 12 次历史最低价中位数（≥3 份样本）封顶，并过滤低于最低收益率与劣于卖店的方案。</p>
     <p>卖店套利会排除游戏标记为不可卖店的物品。其余物品优先使用游戏缓存价，只有数据库报价的方案标为待核价。实际回收价以商人窗口为准。「推荐组合」在同一笔预算内扣减共用材料、冷却与重复搜货耗时，生成合并采购清单。</p>
     <p>时间成本按实操全流程估算（单笔基础耗时 + 按采购种类与估测挂单数买料/收信 + 按专业与品类的制作/子制作读条 + 按背包格数上架/流拍重挂或卖店及超格往返）。带冷却时间的配方按 max(实操耗时, 冷却周期) 计算折合时薪，时间成本仍按单次实操耗时扣减。设为 0 金/小时时仅展示耗时与折合时薪；大于 0 时直接扣减为扣时净利并参与批次截断、自制取舍、排序与组合分配。</p>
-    <p>图表展示至少前 3 档并覆盖约 95% 在售量，展开档位可查看全部报价。风险标签仅反映压测、挂单厚度和历史样本，不能预测成交。</p>
-    <p>采集新价格时，在游戏中打开拍卖行，输入 /fah，等完成后 /reload。只要本地服务运行，关闭网页后也能自动导入。</p></section>`);
+    <p>本机 ForeverAH 快照包含完整挂单阶梯与分位价，适合完整制作、冲点与清档转卖分析；在游戏内打开拍卖行输入 /fah 并 /reload 即可自动入库。网络总览仅提供最低价和总量，多笔挂单按最低价一件估算可购量，缺少完整档位时不生成清档转卖方案。</p>
+    <p>本机与网络快照分市场独立保存，可在顶部下拉框自由切换；游戏内 GoldveinTips 提示会自动选用同区服较新的一份。</p></section>`);
   $('manualSyncDb').onclick=syncDatabase;
   $('exportPrefs').onclick=async()=>{
     try{
@@ -1377,11 +1530,34 @@ function pick(k){
 }
 function detailScroll(){if(innerWidth<=990)$('detail').scrollIntoView({behavior:'smooth',block:'start'})}
 document.addEventListener('click',async e=>{
+  if(!e.target.closest('#nav .nav-group'))closeNavMenus();
   const t=e.target.closest('button,[data-row]');if(!t||t.disabled)return;
   const d=t.dataset;
+  if(d.navToggle){
+    const group=t.closest('.nav-group');
+    const wasOpen=group?.classList.contains('open');
+    closeNavMenus();
+    if(group&&!wasOpen){
+      group.classList.remove('just-picked');
+      group.classList.add('open');
+      t.setAttribute('aria-expanded','true');
+    }
+    return;
+  }
   if(d.trend){openTrend(+d.trend);return}
   if(d.dbJump){if(typeof openDbEntity==='function')openDbEntity('item',d.dbJump);return}
-  if(d.page){navigate(d.page);return}
+  if(d.page){
+    const grp=t.closest('.nav-group');
+    if(grp){
+      grp.classList.remove('open');
+      grp.classList.add('just-picked');
+      grp.addEventListener('pointerleave',()=>grp.classList.remove('just-picked'),{once:true});
+    }
+    closeNavMenus();
+    t.blur?.();
+    navigate(d.page);
+    return;
+  }
   if(d.pick||d.kind){pick(d.pick||d.kind);return}
   if(d.row!=null){
     sel=rows[+d.row];chart='levels';document.querySelectorAll('[data-row]').forEach(el=>el.classList.toggle('selected',el===t));
@@ -1448,13 +1624,14 @@ document.addEventListener('click',async e=>{
   }
 });
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape')closeNavMenus();
   if(e.target.matches('tr[data-row]')&&e.key==='Enter')e.target.click();
 });
 $('source').onclick=sourceInfo;
 $('prefs').innerHTML=icon('settings');$('prefs').onclick=params;
 $('loupe').innerHTML=icon('search');
-$('sync').innerHTML=icon('sync')+' 同步快照';$('sync').onclick=()=>load(true);
-$('snapshot').onchange=()=>{snap=state.scans[+$('snapshot').value];analyze(true).catch(e=>toast(e.message))};
+$('sync').innerHTML=icon('sync')+' 同步行情';$('sync').onclick=syncAll;
+$('snapshot').onchange=()=>{snap=state.scans[+$('snapshot').value];writeLocal('ahMarket',snap.key);analyze(true).catch(e=>toast(e.message))};
 $('search').oninput=()=>{pg=1;renderRows();syncHash('replace')};
 $('filters').onchange=e=>{
   if(e.target.id==='prof'){prof=e.target.value;if(page==='radar'&&kind==='combo'){syncHash('push');loadCombo();return}}
@@ -1475,8 +1652,13 @@ setInterval(async()=>{
   if(snap)updateAge();
   try{
     const fresh=await api('state');
+    if(fresh.ahSync?.running)showAhStatus(fresh.ahSync);
     if(fresh.dbRevision!==state.dbRevision){dbChanged=true;showDbStatus();return}
     if(fresh.clientVersion!==state.clientVersion){state.clientVersion=fresh.clientVersion;showDbStatus()}
+    if(await syncRaidPrices(fresh.raidRevision,fresh.raidSync)){
+      if(page==='db'&&(dbTab==='raid-prices'||dbView==='item'||dbView==='dungeon'))loadDbContent();
+      if(page==='gear'&&ghData)renderGearBody();
+    }
     if(pendingPrefs.size)await flushPrefs();
     const head=s=>s?.[0]?s[0].key+':'+s[0].observedAt:'';
     if(fresh.scans.length!==state.scans.length||head(fresh.scans)!==head(state.scans)||fresh.notes.join()!==state.notes.join()){

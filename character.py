@@ -95,6 +95,567 @@ TRACKED_CDS: list[dict[str, Any]] = [
 ]
 TRACKED_CD_BY_KEY = {f"{c['k']}:{c['id']}": c for c in TRACKED_CDS}
 
+# Stat Priority & WCL Top-10 Threshold Audit (same-basis equipped gear stats)
+STAT_AUDIT_META: dict[str, dict[str, Any]] = {
+    'hitP':      dict(name='命中',       isPct=True,  desc='物理攻击命中几率；未命中会直接损失整次伤害，团本优先补齐'),
+    'critP':     dict(name='暴击',       isPct=True,  desc='物理暴击造成双倍伤害并触发多项职业核心天赋'),
+    'shitP':     dict(name='法术命中',   isPct=True,  desc='减少首领战法术抵抗，避免白读条与浪费法力'),
+    'scritP':    dict(name='法术暴击',   isPct=True,  desc='提高法术暴击伤害/治疗并触发火法、奶骑等回蓝增伤天赋'),
+    'spTotal':   dict(name='法术强度',   isPct=False, desc='装备自带法伤与法术强度合计（含本专精主系法伤）'),
+    'healTotal': dict(name='治疗效果',   isPct=False, desc='装备自带治疗效果与通用法术强度合计，直接决定治疗量'),
+    'apTotal':   dict(name='攻击强度',   isPct=False, desc='装备自带攻击强度与远程攻击强度合计'),
+    'ap':        dict(name='攻击强度',   isPct=False, desc='直接提高近战与技能伤害（含野性攻强）'),
+    'def':       dict(name='防御技能',   isPct=False, desc='坦克降低被首领暴击、碾压与命中的核心生存属性'),
+    'armor':     dict(name='护甲',       isPct=False, desc='装备护甲总和，直接降低承受的物理伤害'),
+    'str':       dict(name='力量',       isPct=False, desc='力量职业主属性，提高近战攻击强度与盾牌格挡值'),
+    'agi':       dict(name='敏捷',       isPct=False, desc='提高攻击强度、物理暴击几率与躲闪几率'),
+    'int':       dict(name='智力',       isPct=False, desc='提高法力上限与法术暴击几率，保障续航'),
+    'spi':       dict(name='精神',       isPct=False, desc='提高战斗外与回蓝天赋下的法力恢复速度'),
+    'sta':       dict(name='耐力',       isPct=False, desc='提高生命值上限，增强副本与团本容错率'),
+    'mp5':       dict(name='每5秒回蓝',  isPct=False, desc='战斗中持续恢复法力，长线治疗与输出不断蓝'),
+}
+
+SPEC_STAT_PRIORITY: dict[tuple[str, str], list[str]] = {
+    ('WARRIOR', 'Arms'):          ['hitP', 'critP', 'str', 'agi', 'ap', 'sta'],
+    ('WARRIOR', 'Fury'):          ['hitP', 'critP', 'str', 'agi', 'ap', 'sta'],
+    ('WARRIOR', 'Protection'):    ['def', 'sta', 'armor', 'hitP', 'str', 'agi', 'critP', 'ap'],
+    ('PALADIN', 'Holy'):          ['healTotal', 'int', 'scritP', 'mp5', 'spi', 'sta'],
+    ('PALADIN', 'Protection'):    ['def', 'sta', 'armor', 'spTotal', 'hitP', 'int', 'str', 'critP'],
+    ('PALADIN', 'Retribution'):   ['hitP', 'critP', 'str', 'spTotal', 'ap', 'int', 'sta', 'mp5'],
+    ('HUNTER',  'BeastMastery'):  ['hitP', 'critP', 'agi', 'apTotal', 'sta', 'int'],
+    ('HUNTER',  'Marksmanship'):  ['hitP', 'critP', 'agi', 'apTotal', 'sta', 'int'],
+    ('HUNTER',  'Survival'):      ['hitP', 'critP', 'agi', 'apTotal', 'sta', 'int'],
+    ('ROGUE',   'Assassination'): ['hitP', 'critP', 'agi', 'ap', 'sta'],
+    ('ROGUE',   'Combat'):        ['hitP', 'critP', 'agi', 'ap', 'str', 'sta'],
+    ('ROGUE',   'Subtlety'):      ['hitP', 'critP', 'agi', 'ap', 'sta'],
+    ('PRIEST',  'Discipline'):    ['healTotal', 'spi', 'int', 'mp5', 'scritP', 'sta'],
+    ('PRIEST',  'Holy'):          ['healTotal', 'spi', 'int', 'mp5', 'scritP', 'sta'],
+    ('PRIEST',  'Shadow'):        ['shitP', 'spTotal', 'scritP', 'int', 'spi', 'mp5', 'sta'],
+    ('SHAMAN',  'Elemental'):     ['shitP', 'spTotal', 'scritP', 'int', 'sta', 'spi'],
+    ('SHAMAN',  'Enhancement'):   ['hitP', 'critP', 'str', 'agi', 'ap', 'int', 'sta'],
+    ('SHAMAN',  'Restoration'):   ['healTotal', 'int', 'mp5', 'spi', 'sta'],
+    ('MAGE',    'Arcane'):        ['shitP', 'spTotal', 'scritP', 'int', 'sta', 'spi'],
+    ('MAGE',    'Fire'):          ['shitP', 'spTotal', 'scritP', 'int', 'sta', 'spi'],
+    ('MAGE',    'Frost'):         ['shitP', 'spTotal', 'scritP', 'int', 'sta', 'spi'],
+    ('WARLOCK', 'Affliction'):    ['shitP', 'spTotal', 'scritP', 'int', 'sta', 'spi', 'mp5'],
+    ('WARLOCK', 'Demonology'):    ['shitP', 'spTotal', 'scritP', 'int', 'sta', 'spi', 'mp5'],
+    ('WARLOCK', 'Destruction'):   ['shitP', 'spTotal', 'scritP', 'int', 'sta', 'spi'],
+    ('DRUID',   'Balance'):       ['shitP', 'spTotal', 'scritP', 'int', 'spi', 'sta'],
+    ('DRUID',   'Feral'):         ['hitP', 'critP', 'agi', 'str', 'ap', 'sta', 'int'],
+    ('DRUID',   'Guardian'):      ['sta', 'armor', 'def', 'agi', 'hitP', 'str', 'critP', 'ap'],
+    ('DRUID',   'Restoration'):   ['healTotal', 'spi', 'int', 'mp5', 'sta'],
+}
+
+_GEAR_STAT_ID_MAP = {
+    3: 'agi', 4: 'str', 5: 'int', 6: 'spi', 7: 'sta',
+    12: 'def', 16: 'hitP', 17: 'hitP', 18: 'shitP',
+    19: 'critP', 20: 'critP', 21: 'scritP',
+    31: 'hitP', 32: 'critP',
+    38: 'ap', 39: 'rap', 41: 'heal', 42: 'spdmg',
+    43: 'mp5', 45: 'sp', 50: 'armor',
+    84: 'sd_holy', 85: 'sd_fire', 86: 'sd_nature',
+    87: 'sd_frost', 88: 'sd_shadow', 89: 'sd_arcane',
+}
+# Rating divisors matching Infinite 1.60.1 / StatThrData (note: 37=Expertise is NOT hit)
+_GEAR_RATING_DIV = {
+    12: 1.0, 16: 10.0, 17: 10.0, 18: 8.0, 19: 14.0, 20: 14.0, 21: 14.0, 31: 10.0, 32: 14.0,
+}
+_EFFECT_SKIP_KW = ('击中时', '被击中', '有几率', '可能', '有时', '持续', '对亡灵', '对恶魔')
+
+
+def _sum_equipped_gear_stats(gear_resolved: dict[str, dict], *, caster: bool, schools: list[str]) -> dict[str, float]:
+    """Sum intrinsic passive gear stats across 17 combat slots (same basis as WCL StatThrData)."""
+    tot: dict[str, float] = defaultdict(float)
+    for sk in halls.DISPLAY_SLOTS:
+        it = gear_resolved.get(sk)
+        if not it:
+            continue
+        tot['armor'] += float(it.get('armor') or 0)
+        for st in (it.get('stats') or []):
+            sid = int(st.get('id') or 0)
+            key = _GEAR_STAT_ID_MAP.get(sid)
+            if not key:
+                continue
+            val = float(st.get('val') or 0)
+            if sid in _GEAR_RATING_DIV:
+                val = val / _GEAR_RATING_DIV[sid]
+            tot[key] += val
+        passive_effs = [
+            ef for ef in (it.get('effects') or [])
+            if isinstance(ef, list) and len(ef) >= 2 and str(ef[0]) == '装备'
+            and not any(w in str(ef[1]) for w in _EFFECT_SKIP_KW)
+        ]
+        if passive_effs:
+            for ek, ev in halls._parse_effect_stats(passive_effs).items():
+                mapped = (ek + 'P') if ek in ('hit', 'crit', 'shit', 'scrit') else ('ap' if ek == 'fap' else ek)
+                tot[mapped] += float(ev)
+
+    sd = max((tot.get(f'sd_{sch}', 0.0) for sch in schools), default=0.0)
+    tot['spTotal'] = tot['sp'] + tot['spdmg'] + sd
+    tot['healTotal'] = tot['heal'] + tot['sp']
+    tot['apTotal'] = tot['ap'] + tot['rap']
+    if caster:
+        tot['shitP'] += tot['hitP']
+        tot['scritP'] += tot['critP']
+    return tot
+
+
+def _build_stat_audit(
+    cls_u: str,
+    sdef: dict,
+    lvl: int,
+    gear_resolved: dict[str, dict],
+    hd: dict,
+    learned_talents: dict[str, tuple[int, int]] | None = None,
+) -> dict:
+    """Build spec-ordered stat priority & WCL top-10 pass/fail audit."""
+    spec_id = sdef['id']
+    thr_root = hd.get('statThresholds') or {}
+    thr_spec = (thr_root.get('specs') or {}).get(cls_u, {}).get(spec_id) or {}
+    caster = bool(thr_spec.get('caster', sdef.get('style') in ('caster', 'caster_shield') and sdef.get('role') != 'tank'))
+    schools = list(thr_spec.get('schools') or [])
+
+    cur_map = _sum_equipped_gear_stats(gear_resolved, caster=caster, schools=schools)
+
+    # Normalize WCL thresholds into the same unified stat keys
+    raw_thr = {e['k']: (float(e['avg']), float(e['lo']), float(e['hi'])) for e in (thr_spec.get('stats') or [])}
+    norm_thr: dict[str, tuple[float, float, float]] = {}
+    if sdef['role'] == 'heal' and ('heal' in raw_thr or 'sp' in raw_thr):
+        a1, l1, h1 = raw_thr.pop('heal', (0.0, 0.0, 0.0))
+        a2, l2, h2 = raw_thr.pop('sp', (0.0, 0.0, 0.0))
+        norm_thr['healTotal'] = (a1 + a2, l1 + l2, h1 + h2)
+    elif 'sp' in raw_thr or 'spdmg' in raw_thr:
+        a1, l1, h1 = raw_thr.pop('sp', (0.0, 0.0, 0.0))
+        a2, l2, h2 = raw_thr.pop('spdmg', (0.0, 0.0, 0.0))
+        norm_thr['spTotal'] = (a1 + a2, l1 + l2, h1 + h2)
+    if cls_u == 'HUNTER' and ('ap' in raw_thr or 'rap' in raw_thr):
+        a1, l1, h1 = raw_thr.pop('ap', (0.0, 0.0, 0.0))
+        a2, l2, h2 = raw_thr.pop('rap', (0.0, 0.0, 0.0))
+        norm_thr['apTotal'] = (a1 + a2, l1 + l2, h1 + h2)
+    for k, vals in raw_thr.items():
+        if k in STAT_AUDIT_META:
+            norm_thr[k] = vals
+
+    # Filter out negligible noise stats (e.g. 0.1% crit on Resto Druid or 0.7 mp5 on Arcane Mage)
+    valid_thr: dict[str, tuple[float, float, float]] = {}
+    for k, (avg, lo, hi) in norm_thr.items():
+        meta = STAT_AUDIT_META.get(k)
+        if not meta:
+            continue
+        min_avg = 0.8 if meta['isPct'] else 2.0
+        if avg >= min_avg:
+            valid_thr[k] = (avg, lo, hi)
+
+    priority_keys = list(SPEC_STAT_PRIORITY.get((cls_u, spec_id)) or [])
+    ordered_keys: list[str] = []
+    for k in priority_keys:
+        if k in valid_thr or (not valid_thr and k in STAT_AUDIT_META):
+            ordered_keys.append(k)
+    for k in valid_thr:
+        if k not in ordered_keys:
+            ordered_keys.append(k)
+
+    items: list[dict] = []
+    met_cnt = close_cnt = short_cnt = core_total = core_met = 0
+    for idx, k in enumerate(ordered_keys, 1):
+        meta = STAT_AUDIT_META[k]
+        is_pct = bool(meta['isPct'])
+        raw_cur = float(cur_map.get(k, 0.0))
+        cur_v = round(raw_cur, 1) if is_pct else int(round(raw_cur))
+        is_core = idx <= 3
+        if k in valid_thr:
+            avg, lo, hi = valid_thr[k]
+            tgt_v = round(avg, 1) if is_pct else int(round(avg))
+            lo_v = round(lo, 1) if is_pct else int(round(lo))
+            hi_v = round(hi, 1) if is_pct else int(round(hi))
+            ratio = (raw_cur / avg) if avg > 0 else 1.0
+            tol = 0.05 if is_pct else 0.5
+            diff_v = round(cur_v - tgt_v, 1) if is_pct else int(cur_v - tgt_v)
+            if ratio >= 0.98 or raw_cur >= avg - tol:
+                status, status_lbl = 'met', '已达标'
+                met_cnt += 1
+                if is_core:
+                    core_met += 1
+            elif ratio >= 0.80:
+                status, status_lbl = 'close', '接近达标'
+                close_cnt += 1
+            else:
+                status, status_lbl = 'short', '未达标'
+                short_cnt += 1
+            if is_core:
+                core_total += 1
+            items.append(dict(
+                key=k,
+                priority=idx,
+                name=meta['name'],
+                desc=meta['desc'],
+                isPct=is_pct,
+                isCore=is_core,
+                hasTarget=True,
+                cur=cur_v,
+                target=tgt_v,
+                lo=lo_v,
+                hi=hi_v,
+                diff=diff_v,
+                ratio=round(ratio, 3),
+                pct=round(ratio * 100.0, 1),
+                status=status,
+                statusLabel=status_lbl,
+            ))
+        else:
+            items.append(dict(
+                key=k,
+                priority=idx,
+                name=meta['name'],
+                desc=meta['desc'],
+                isPct=is_pct,
+                isCore=is_core,
+                hasTarget=False,
+                cur=cur_v,
+                target=0,
+                lo=0,
+                hi=0,
+                diff=0,
+                ratio=0.0,
+                pct=0.0,
+                status='info',
+                statusLabel='参考',
+            ))
+
+    total_scored = met_cnt + close_cnt + short_cnt
+    if total_scored == 0:
+        overall = 'info'
+    elif core_met == core_total and met_cnt >= max(1, ceil(total_scored * 0.7)):
+        overall = 'met'
+    elif any(x['isCore'] and x['status'] == 'short' for x in items):
+        overall = 'short'
+    else:
+        overall = 'close'
+
+    return dict(
+        available=bool(items),
+        cls=cls_u,
+        spec=spec_id,
+        specName=sdef['name'],
+        role=sdef['role'],
+        isMaxLevel=lvl >= 60,
+        sampleCount=int(thr_spec.get('n') or 0),
+        topN=int(thr_spec.get('top') or 10),
+        sourceMeta=thr_root.get('meta') or {},
+        priorityText=' > '.join(x['name'] for x in items),
+        totalCount=total_scored,
+        metCount=met_cnt,
+        closeCount=close_cnt,
+        shortCount=short_cnt,
+        coreTotal=core_total,
+        coreMet=core_met,
+        overallStatus=overall,
+        items=items,
+        conversions=_build_stat_conversions(cls_u, sdef, learned_talents or {}),
+        note='统计口径：身上穿戴装备自带常驻属性（不含附魔、套装加成、天赋与 BUFF），对标无限服 60 级团本 WCL 同专精前 10 名平均水平',
+    )
+
+
+# ---------- Class & Spec Primary Stat Conversion Formulas (Infinite 1.60.1 Lv.60) ----------
+
+_CLASS_BASE_CONV: dict[str, dict[str, list[str]]] = {
+    'WARRIOR': dict(
+        str=['+2 近战攻强', '+0.05 盾牌格挡值（20力=+1）'],
+        agi=['+0.05% 物理暴击（20敏=1%）', '+0.05% 躲闪（20敏=1%）', '+2 护甲（不加攻强）'],
+        sta=['+10 生命值'],
+        int=['无战斗收益（无蓝条，仅加速武器熟练度）'],
+        spi=['仅加速脱战回血（战斗中无收益）'],
+    ),
+    'PALADIN': dict(
+        str=['+2 近战攻强', '+0.05 盾牌格挡值（20力=+1）'],
+        agi=['+0.05% 物理暴击（20敏=1%）', '+0.05% 躲闪（~20敏=1%）', '+2 护甲（不加攻强）'],
+        sta=['+10 生命值'],
+        int=['+15 法力值', '+0.034% 法术暴击（29.5智=1%，全职业最高）'],
+        spi=['非施法每2秒回蓝约 +0.20'],
+    ),
+    'HUNTER': dict(
+        str=['+1 近战攻强（不加远程攻强）'],
+        agi=['+2 远程攻强 · +1 近战攻强', '+0.019% 暴击（53敏=1%）', '+0.038% 躲闪（26.5敏=1%）· +2 护甲'],
+        sta=['+10 生命值', '宠物额外继承 +2 生命值'],
+        int=['+15 法力值（无基础法暴）'],
+        spi=['非施法每2秒回蓝约 +0.20'],
+    ),
+    'ROGUE': dict(
+        str=['+1 近战攻强'],
+        agi=['+1 近战攻强', '+0.034% 物理暴击（29敏=1%）', '+0.069% 躲闪（14.5敏=1%）· +2 护甲'],
+        sta=['+10 生命值'],
+        int=['无战斗收益（能量职业无蓝条）'],
+        spi=['仅加速脱战回血（战斗中无收益）'],
+    ),
+    'PRIEST': dict(
+        str=['+1 近战攻强（法系无实战收益）'],
+        agi=['+2 护甲 · 少量躲闪（法系无输出收益）'],
+        sta=['+10 生命值'],
+        int=['+15 法力值', '+0.017% 法术暴击（59.2智=1%）'],
+        spi=['非施法每2秒回蓝约 +0.25'],
+    ),
+    'SHAMAN': dict(
+        str=['+2 近战攻强', '+0.05 盾牌格挡值（20力=+1）'],
+        agi=['+0.05% 物理暴击（20敏=1%）', '+0.05% 躲闪（20敏=1%）', '+2 护甲（不加攻强）'],
+        sta=['+10 生命值'],
+        int=['+15 法力值', '+0.017% 法术暴击（59.2智=1%）'],
+        spi=['非施法每2秒回蓝约 +0.20'],
+    ),
+    'MAGE': dict(
+        str=['+1 近战攻强（法系无实战收益）'],
+        agi=['+2 护甲 · 少量躲闪（法系无输出收益）'],
+        sta=['+10 生命值'],
+        int=['+15 法力值', '+0.017% 法术暴击（59.5智=1%）'],
+        spi=['非施法每2秒回蓝约 +0.25'],
+    ),
+    'WARLOCK': dict(
+        str=['+1 近战攻强（法系无实战收益）'],
+        agi=['+2 护甲 · 少量躲闪（法系无输出收益）'],
+        sta=['+10 生命值（生命分流血蓝转化基础）'],
+        int=['+15 法力值', '+0.0165% 法术暴击（60.6智=1%）'],
+        spi=['非施法每2秒回蓝约 +0.20'],
+    ),
+    'DRUID': dict(
+        str=['+2 近战攻强（人/熊/猫形态均生效）'],
+        agi=['+0.05% 物理暴击（20敏=1%）', '+0.05% 躲闪（20敏=1%）', '+2 护甲（仅猫形态加攻强）'],
+        sta=['+10 生命值'],
+        int=['+15 法力值', '+0.017% 法术暴击（60智=1%）'],
+        spi=['非施法每2秒回蓝约 +0.20'],
+    ),
+}
+
+# Spec-specific base overrides (e.g. Druid forms, Warrior DPS vs Tank)
+_SPEC_BASE_OVERRIDES: dict[tuple[str, str], dict[str, list[str]]] = {
+    ('WARRIOR', 'Arms'): dict(str=['+2 近战攻强（核心主属性）']),
+    ('WARRIOR', 'Fury'): dict(str=['+2 近战攻强（核心主属性）']),
+    ('WARRIOR', 'Protection'): dict(
+        str=['+2 近战攻强', '+0.05 盾牌格挡值（20力=+1，加成盾牌猛击）'],
+        sta=['+10 生命值（坦克核心生存属性）'],
+    ),
+    ('DRUID', 'Feral'): dict(
+        str=['+2 近战攻强（猎豹形态主力攻强）'],
+        agi=['+1 近战攻强（猎豹形态专属）', '+0.05% 物理暴击（20敏=1%）', '+0.05% 躲闪（20敏=1%）· +2 护甲'],
+    ),
+    ('DRUID', 'Guardian'): dict(
+        str=['+2 近战攻强（熊/巨熊形态仇恨攻强）'],
+        agi=['+0.05% 躲闪（20敏=1%）', '+0.05% 物理暴击（20敏=1%）', '+2 护甲（熊形态不加攻强，不吃巨熊护甲倍率）'],
+        sta=['+10 生命值（巨熊形态耐力+25%，折合 +12.5 血）'],
+    ),
+    ('DRUID', 'Balance'): dict(
+        sta=['+10 生命值（枭兽形态装备护甲 +360%）'],
+    ),
+}
+
+# Which primary stats are core ('primary') vs useful ('useful') per spec
+_SPEC_STAT_TIERS: dict[tuple[str, str], tuple[set[str], set[str]]] = {
+    ('WARRIOR', 'Arms'):          ({'str', 'agi'}, {'str', 'agi', 'sta'}),
+    ('WARRIOR', 'Fury'):          ({'str', 'agi'}, {'str', 'agi', 'sta'}),
+    ('WARRIOR', 'Protection'):    ({'sta', 'str', 'agi'}, {'str', 'agi', 'sta'}),
+    ('PALADIN', 'Holy'):          ({'int'}, {'int', 'spi', 'sta'}),
+    ('PALADIN', 'Protection'):    ({'sta', 'int'}, {'sta', 'int', 'str', 'agi', 'spi'}),
+    ('PALADIN', 'Retribution'):   ({'str', 'int'}, {'str', 'int', 'agi', 'sta', 'spi'}),
+    ('HUNTER',  'BeastMastery'):  ({'agi'}, {'agi', 'int', 'sta', 'spi'}),
+    ('HUNTER',  'Marksmanship'):  ({'agi', 'int'}, {'agi', 'int', 'sta', 'spi'}),
+    ('HUNTER',  'Survival'):      ({'agi'}, {'agi', 'str', 'int', 'sta', 'spi'}),
+    ('ROGUE',   'Assassination'): ({'agi'}, {'agi', 'str', 'sta'}),
+    ('ROGUE',   'Combat'):        ({'agi'}, {'agi', 'str', 'sta'}),
+    ('ROGUE',   'Subtlety'):      ({'agi'}, {'agi', 'str', 'sta'}),
+    ('PRIEST',  'Discipline'):    ({'int', 'spi'}, {'int', 'spi', 'sta'}),
+    ('PRIEST',  'Holy'):          ({'int', 'spi'}, {'int', 'spi', 'sta'}),
+    ('PRIEST',  'Shadow'):        ({'int', 'spi'}, {'int', 'spi', 'sta'}),
+    ('SHAMAN',  'Elemental'):     ({'int'}, {'int', 'spi', 'sta'}),
+    ('SHAMAN',  'Enhancement'):   ({'str', 'int'}, {'str', 'int', 'agi', 'sta', 'spi'}),
+    ('SHAMAN',  'Restoration'):   ({'int', 'spi'}, {'int', 'spi', 'sta'}),
+    ('MAGE',    'Arcane'):        ({'int'}, {'int', 'spi', 'sta'}),
+    ('MAGE',    'Fire'):          ({'int'}, {'int', 'spi', 'sta'}),
+    ('MAGE',    'Frost'):         ({'int'}, {'int', 'spi', 'sta'}),
+    ('WARLOCK', 'Affliction'):    ({'int', 'sta'}, {'int', 'sta', 'spi'}),
+    ('WARLOCK', 'Demonology'):    ({'int', 'sta'}, {'int', 'sta', 'spi'}),
+    ('WARLOCK', 'Destruction'):   ({'int', 'sta'}, {'int', 'sta', 'spi'}),
+    ('DRUID',   'Balance'):       ({'int'}, {'int', 'spi', 'sta'}),
+    ('DRUID',   'Feral'):         ({'str', 'agi'}, {'str', 'agi', 'sta', 'int'}),
+    ('DRUID',   'Guardian'):      ({'sta', 'agi', 'str'}, {'sta', 'agi', 'str', 'int'}),
+    ('DRUID',   'Restoration'):   ({'int', 'spi'}, {'int', 'spi', 'sta'}),
+}
+
+# Infinite 1.60.1 spec/class talent conversion rules:
+# (stat_key, talent_name, max_rank, full_desc, per_rank_scale_fmt_or_None)
+# If per_rank_scale is (val_at_max, unit_fmt), displays exact current-rank value when partially learned.
+_SPEC_TALENT_CONVS: dict[tuple[str, str], list[tuple[str, str, int, str, tuple[float, str] | None]]] = {
+    ('PALADIN', 'Holy'): [
+        ('int', '神圣智慧', 5, '智力上限 +10%', (10.0, '智力上限 +{:.0f}%')),
+        ('spi', '敬畏', 2, '施法时保持 30% 精神回蓝', (30.0, '施法保持 {:.0f}% 精神回蓝')),
+    ],
+    ('PALADIN', 'Protection'): [
+        ('str', '神圣之力', 5, '力量总值 +10%', (10.0, '力量 +{:.0f}%')),
+        ('int', '神圣智慧', 5, '智力上限 +10%', (10.0, '智力上限 +{:.0f}%')),
+    ],
+    ('PALADIN', 'Retribution'): [
+        ('str', '神圣之力', 5, '力量总值 +10%', (10.0, '力量 +{:.0f}%')),
+        ('int', '光芒勇士', 5, '1 智力额外 +0.60 法术伤害', (0.60, '1 智力额外 +{:.2f} 法伤')),
+    ],
+    ('HUNTER', 'BeastMastery'): [
+        ('spi', '野兽戒律', 2, '施法时保持 50% 精神回蓝', (50.0, '施法保持 {:.0f}% 精神回蓝')),
+    ],
+    ('HUNTER', 'Marksmanship'): [
+        ('int', '精确瞄准', 5, '1 智力额外 +1.00 攻击强度', (1.00, '1 智力额外 +{:.2f} 攻强')),
+        ('spi', '急速恢复', 2, '毒蛇钉刺期间施法保持 50%/100% 回蓝', None),
+    ],
+    ('HUNTER', 'Survival'): [
+        ('agi', '闪电反射', 5, '敏捷总值 +15%', (15.0, '敏捷 +{:.0f}%')),
+        ('spi', '游刃有余', 2, '技能暴击后施法保持 50% 回蓝', None),
+    ],
+    ('PRIEST', 'Discipline'): [
+        ('int', '心灵之力', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '冥想', 3, '施法时保持 50% 精神回蓝', None),
+        ('spi', '精神指引', 5, '1 精神额外 +0.25 治疗 / +0.08 法伤', (0.25, '1 精神额外 +{:.2f} 治疗')),
+    ],
+    ('PRIEST', 'Holy'): [
+        ('int', '心灵之力', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '精神指引', 5, '1 精神额外 +0.25 治疗 / +0.08 法伤', (0.25, '1 精神额外 +{:.2f} 治疗')),
+        ('spi', '冥想', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+    ('PRIEST', 'Shadow'): [
+        ('int', '心灵之力', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '黑暗启发', 5, '触发全队精神 +15%', (15.0, '触发全队精神 +{:.0f}%')),
+        ('spi', '精神分流', 5, '触发精神 +100% 且施法保持 50% 回蓝', None),
+        ('spi', '冥想', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+    ('SHAMAN', 'Elemental'): [
+        ('int', '先祖知识', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+    ],
+    ('SHAMAN', 'Enhancement'): [
+        ('sta', '坚韧', 5, '耐力总值 +10%', (10.0, '耐力 +{:.0f}%')),
+        ('int', '聪慧', 3, '1 智力额外 +1.50 攻击强度', (1.50, '1 智力额外 +{:.2f} 攻强')),
+        ('int', '精神敏锐', 2, '1 智力额外 +0.30 法伤和治疗', (0.30, '1 智力额外 +{:.2f} 法伤/治疗')),
+        ('int', '先祖知识', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+    ],
+    ('SHAMAN', 'Restoration'): [
+        ('int', '先祖知识', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '全神贯注', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+    ('MAGE', 'Arcane'): [
+        ('int', '奥术心智', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('int', '奥术充沛', 3, '1 智力额外 +0.75 护甲', (0.75, '1 智力额外 +{:.2f} 护甲')),
+        ('int', '奥术冲击', 1, '每层 1 智力 +0.12 法伤（4层 +0.48）', None),
+        ('spi', '奥术冥想', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+    ('MAGE', 'Fire'): [
+        ('int', '奥术心智', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '奥术冥想', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+    ('MAGE', 'Frost'): [
+        ('int', '奥术心智', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '奥术冥想', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+    ('WARLOCK', 'Affliction'): [
+        ('sta', '恶魔之拥', 5, '耐力总值 +15%（折合 +11.5 血/耐）', (15.0, '耐力 +{:.0f}%')),
+    ],
+    ('WARLOCK', 'Demonology'): [
+        ('sta', '恶魔之拥', 5, '耐力总值 +15%（折合 +11.5 血/耐）', (15.0, '耐力 +{:.0f}%')),
+    ],
+    ('WARLOCK', 'Destruction'): [
+        ('sta', '恶魔之拥', 5, '耐力总值 +15%（折合 +11.5 血/耐）', (15.0, '耐力 +{:.0f}%')),
+    ],
+    ('DRUID', 'Balance'): [
+        ('int', '野性之心', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '反射', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+    ('DRUID', 'Feral'): [
+        ('str', '野性之心', 5, '猎豹形态力量 +10%（折合 +2.2 攻强/力）', (10.0, '猫形态力量 +{:.0f}%')),
+        ('int', '自然本能', 2, '1 智力额外 +0.25 治疗效果', (0.25, '1 智力额外 +{:.2f} 治疗')),
+    ],
+    ('DRUID', 'Guardian'): [
+        ('sta', '野性之心', 5, '熊/巨熊形态耐力再 +20%', (20.0, '熊形态耐力 +{:.0f}%')),
+        ('int', '自然本能', 2, '1 智力额外 +0.25 治疗效果', (0.25, '1 智力额外 +{:.2f} 治疗')),
+    ],
+    ('DRUID', 'Restoration'): [
+        ('int', '野性之心', 5, '智力总值 +10%', (10.0, '智力 +{:.0f}%')),
+        ('spi', '生命之魂', 3, '精神总值 +15%', (15.0, '精神 +{:.0f}%')),
+        ('spi', '反射', 3, '施法时保持 50% 精神回蓝', None),
+    ],
+}
+
+_PRIMARY_STAT_ORDER = [
+    ('str', '1 力量'),
+    ('agi', '1 敏捷'),
+    ('sta', '1 耐力'),
+    ('int', '1 智力'),
+    ('spi', '1 精神'),
+]
+
+
+def _build_stat_conversions(cls_u: str, sdef: dict, learned_talents: dict[str, tuple[int, int]]) -> dict:
+    """Build Lv.60 Infinite 1.60.1 primary stat & rating conversion reference for class+spec."""
+    spec_id = sdef['id']
+    cdef = halls.CLASS_BY_ID[cls_u]
+    base = dict(_CLASS_BASE_CONV.get(cls_u, {}))
+    base.update(_SPEC_BASE_OVERRIDES.get((cls_u, spec_id), {}))
+    primary_set, useful_set = _SPEC_STAT_TIERS.get((cls_u, spec_id), (set(), {'str', 'agi', 'sta', 'int', 'spi'}))
+
+    tal_by_stat: dict[str, list[dict]] = defaultdict(list)
+    for sk, tname, max_rk, full_desc, per_scale in _SPEC_TALENT_CONVS.get((cls_u, spec_id), ()):
+        cur_rk, actual_max = learned_talents.get(tname, (0, max_rk))
+        eff_max = actual_max or max_rk
+        if cur_rk > 0 and per_scale and cur_rk < eff_max:
+            cur_val = per_scale[0] * cur_rk / eff_max
+            txt = f"{tname} ({cur_rk}/{eff_max})：当前 {per_scale[1].format(cur_val)}（满点：{full_desc}）"
+        elif cur_rk > 0:
+            txt = f"{tname} ({cur_rk}/{eff_max})：{full_desc}"
+        else:
+            txt = f"{tname}（满{eff_max}点）：{full_desc}"
+        tal_by_stat[sk].append(dict(
+            name=tname, curRank=cur_rk, maxRank=eff_max, active=cur_rk > 0, text=txt,
+        ))
+
+    primary_rows = []
+    for sk, lbl in _PRIMARY_STAT_ORDER:
+        primary_rows.append(dict(
+            key=sk,
+            label=lbl,
+            isPrimary=sk in primary_set,
+            useful=sk in useful_set,
+            effects=list(base.get(sk) or ()),
+            talents=tal_by_stat.get(sk, []),
+        ))
+
+    # Role-ordered Infinite 1.60.1 Level 60 CombatRatings.txt conversions (fid=1391669)
+    role = sdef['role']
+    if role == 'tank':
+        ratings = [
+            '1 防御等级 = +1 防御技能',
+            '12 躲闪等级 = 1% 躲闪',
+            '15 招架等级 = 1% 招架',
+            '5 格挡等级 = 1% 格挡',
+            '10 命中等级 = 1% 命中',
+            '14 暴击等级 = 1% 暴击',
+        ]
+    elif role == 'heal':
+        ratings = [
+            '14 暴击等级 = 1% 法术暴击',
+            '10 急速等级 = 1% 施法急速',
+            '10 命中等级 = 1% 法术命中',
+        ]
+    elif sdef.get('style') in ('caster', 'caster_shield'):
+        ratings = [
+            '10 命中等级 = 1% 法术命中',
+            '14 暴击等级 = 1% 法术暴击',
+            '10 急速等级 = 1% 施法急速',
+        ]
+    else:
+        ratings = [
+            '10 命中等级 = 1% 物理命中',
+            '14 暴击等级 = 1% 物理暴击',
+            '10 急速等级 = 1% 攻击急速',
+            '12 躲闪等级 = 1% 躲闪',
+        ]
+
+    return dict(
+        title=f"{cdef['name']} · {sdef['name']}（60级属性换算）",
+        primary=primary_rows,
+        ratings=ratings,
+    )
+
 
 # ---------- GVCHAR1 Codec ----------
 
@@ -436,6 +997,16 @@ def _map_talents_and_spec(cls_u: str, raw_talents: list, hl: halls.Halls,
             else:
                 detected = 'Fury'
 
+    learned_talents: dict[str, tuple[int, int]] = {}
+    for ti, tr in enumerate(trees):
+        nodes = tr.get('nodes') or []
+        for ni, rk in enumerate(ranks_3[ti]):
+            if rk > 0 and ni < len(nodes):
+                nm = str(nodes[ni].get('name') or '')
+                mx = int(nodes[ni].get('max') or 5)
+                if nm:
+                    learned_talents[nm] = (rk, mx)
+
     trees_summary = [
         dict(name=tr.get('name', f'天赋树 {i + 1}'), pts=pts[i], icon=tr.get('icon', 0))
         for i, tr in enumerate(trees)
@@ -446,7 +1017,7 @@ def _map_talents_and_spec(cls_u: str, raw_talents: list, hl: halls.Halls,
         gif2=gif2,
         summary='/'.join(str(x) for x in pts),
         treesSummary=trees_summary,
-    ), detected
+    ), detected, learned_talents
 
 
 # ---------- Heuristic Fallback Item Scorer ----------
@@ -627,7 +1198,7 @@ def analyze_character(
             ))
 
     # 3. Map talents & determine active spec + target gear stage
-    talents_out, detected_spec = _map_talents_and_spec(cls_u, ch['talents'], hl, gear_resolved_map)
+    talents_out, detected_spec, learned_talents = _map_talents_and_spec(cls_u, ch['talents'], hl, gear_resolved_map)
     valid_specs = {s['id']: s for s in halls.SPEC_DEFS[cls_u]}
     active_spec = spec_override if spec_override in valid_specs else detected_spec
     sdef = valid_specs[active_spec]
@@ -1392,6 +1963,15 @@ def analyze_character(
         ),
     )
 
+    # 7b. Stat Priority & WCL Top-10 Threshold Audit (same-basis equipped gear stats)
+    stat_audit = _build_stat_audit(cls_u, sdef, ch['lvl'], gear_resolved_map, hd, learned_talents)
+    if ch['lvl'] >= 60 and stat_audit['available']:
+        short_cores = [x for x in stat_audit['items'] if x['isCore'] and x['status'] == 'short']
+        if short_cores:
+            sc0 = short_cores[0]
+            gap_txt = f"{abs(sc0['diff']):.1f}%" if sc0['isPct'] else str(abs(sc0['diff']))
+            top_actions.append(f"核心属性「{sc0['name']}」距团本前10基准差 {gap_txt}，建议优先补齐")
+
     # 8. Details Tab (Professions + Learned Recipes, Reputations, Currencies, Lockouts)
     profs_detail = []
     for pk, pv in sorted(ch['profs'].items(), key=lambda kv: (0 if kv[0] in PRIMARY_PROFS else 1, -kv[1]['r'], kv[0])):
@@ -1504,6 +2084,7 @@ def analyze_character(
         ),
         goldRecs=gold_recs,
         gearRecs=gear_recs,
+        statAudit=stat_audit,
         details=dict(
             profs=profs_detail,
             reps=reps_detail,

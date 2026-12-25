@@ -11,7 +11,7 @@ async function importRecords(){
     const result=await api('imports');
     if(!box.isConnected)return;
     $('monitor').innerHTML=`<div class="split">${badge(result.running?'自动导入中':'监控未启动',result.running?'var(--green)':'var(--red)')}<span>每 ${result.interval} 秒检查 · ${result.checked?fmt(result.checked,true):'等待首次检查'}</span></div>
-      <div class="line"><span>已归档快照</span><b>${count(result.archived)} 份</b></div>`;
+      <div class="line"><span>已归档本机快照</span><b>${count(result.archived)} 份</b></div>`;
     box.innerHTML=result.logs.map(e=>`<div class="logentry"><div class="split"><b>${esc(e.source)} · ${esc(e.filename)}</b>
       ${badge(statusLabels[e.status],['added','archived'].includes(e.status)?'var(--green)':e.status==='duplicate'?'var(--muted)':'var(--red)')}</div>
       <small>导入于 ${fmt(e.at,true)}${e.ts?'　扫描于 '+fmt(e.ts,true):''}</small>
@@ -55,15 +55,35 @@ async function uploadBatch(files){
 
 $('imports').onclick=()=>{
   if(!state)return;
-  dialog('导入管理',`<div id="monitor">正在检查服务…</div>
-    <p>游戏内扫描结束后，输入 <b>/reload</b> 写盘。服务会读取各账号的 ForeverAH.lua 和备份。相同市场、相同扫描时间只计一次。</p>
+  const latestWeb=new Map();
+  for(const m of state.scans)if(isWebScan(m)&&!latestWeb.has(m.key))latestWeb.set(m.key,m);
+  dialog('导入管理与行情来源',`<section class="part"><h3>本机完整扫描（ForeverAH · 推荐）</h3>
+    <div id="monitor">正在检查服务…</div>
+    <p>游戏内打开拍卖行输入 <b>/fah</b>，扫描结束后输入 <b>/reload</b> 写盘。服务每 5 秒自动读取各账号的 ForeverAH.lua 和备份，含完整挂单档位、分位价与随机词缀。</p>
     <input hidden id="pickFiles" type="file" accept=".lua,.bak" multiple>
-    <button id="upload" class="gold" ${importBusy?'disabled':''}>${icon('plus')}批量选择存档</button>
+    <div class="actions"><button id="syncLocal" class="gold">${icon('sync')}同步本机存档</button><button id="upload" ${importBusy?'disabled':''}>${icon('plus')}批量选择存档</button></div>
     <p id="importProgress" role="status">${importBusy?'正在导入…':'支持 .lua 和 .bak，单个文件上限 256 MB。只发送到本机服务。'}</p>
     <details><summary>如何自动导入文件夹及 CSV</summary><p>把多份存档或完整的导出目录放进下方文件夹。每套 CSV 需保留同目录下的 meta.json、prices.csv 和 auctions.csv。</p>
       <code class="location">${esc(state.paths.inbox)}</code><p>服务也会检查 ${esc(state.paths.exports)}。重启电脑后双击 ${esc(state.launcher)} 启动服务，保持终端窗口打开即可自动导入。</p>
       <p>通过校验的原始文件以 ZIP 格式保存。文件可能含卖家或角色信息，请妥善保管。</p><code class="location">${esc(state.paths.archives)}</code></details>
-    <div class="part"><div class="split"><h3>最近导入记录</h3><small>最近 40 条</small></div><div id="importLog"></div></div>`);
+    <div class="part"><div class="split"><h3>最近导入记录</h3><small>最近 40 条</small></div><div id="importLog"></div></div></section>
+    <section class="part"><h3>网络拍卖行行情（补充 / 免扫码）</h3>
+    <p>优先读取千岛，不可用时回退无限图鉴。适合未扫描的区服参考；网络总览仅含最低价与在售总量，完整深度建议用本机 /fah。</p>
+    <div class="actions"><button id="syncWeb" ${state.ahSync?.running?'disabled':''}>${icon('sync')}检查网络更新</button></div>
+    ${[...latestWeb.values()].map(m=>`<div class="part">
+      <div class="split"><b>${esc(marketName(m))}</b><small>${fmt(m.observedAt,true)}</small></div>
+      ${line('在售物品',count(m.itemCount)+' 种 · '+count(m.rows)+' 单')}
+      ${line('本次新增或价格、库存变化',count(m.changed)+' 种')}
+      ${line('已下架',count(m.removed)+' 种')}</div>`).join('')||empty('暂无完整网络快照')}</section>`);
+  $('syncLocal').onclick=async()=>{
+    $('syncLocal').disabled=true;
+    try{
+      await load(true);
+      await importRecords();
+      if(!state.added)toast('已核对磁盘，暂无更新的完整本机快照');
+    }finally{if($('syncLocal'))$('syncLocal').disabled=false}
+  };
+  $('syncWeb').onclick=()=>updateAH();
   $('upload').onclick=()=>$('pickFiles').click();
   $('pickFiles').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';uploadBatch(files)};
   importRecords();
@@ -164,28 +184,32 @@ function showSeries(){
   if(!item||!points.length){$('trendBody').innerHTML=empty('暂无快照');$('historyTable').innerHTML='';return}
   const valid=points.filter(r=>r[1]!=null), lows=valid.map(r=>r[1]);
   const last=points.at(-1),prev=points.at(-2);
+  const web=isWebScan(snap), hasMedian=!web&&points.some(r=>r[2]!=null);
+  const sources=new Map(state.scans.filter(m=>m.key===snap.key).map(m=>[+m.observedAt,snapSourceLabel(m)]));
   const metric=(title,amount,info)=>`<div><small>${title}</small><strong>${amount}</strong><small>${info}</small></div>`;
   const message=valid.length===0?'所选区间没有一口价报价。可切换至更早的快照或扩大时间范围。':
-    valid.length===1?'目前只有 1 次有效报价。下次扫描写盘后，图中会显示价格变化。':
+    valid.length===1?(web?'目前只有 1 次有效报价。下次同步新行情后，图中会显示价格变化。':'目前只有 1 次有效报价。下次扫描写盘后，图中会显示价格变化。'):
     `${valid.length} 次有效报价，${points.length-valid.length} 次没有一口价。缺少报价的位置留空。`;
   $('trendBody').innerHTML=`<div class="split trend-heading"><div class="flex">${pic(item)}<div><h2>${esc(item.name)}</h2><small>#${item.id} · ${esc(marketName(snap))}</small></div>${star(item.id)}</div>
     <div class="chart-tabs">${periods.map(([days,label])=>`<button class="${trendWindow===days?'active':''}" data-window="${days}">${label}</button>`).join('')}</div></div>
     <div class="metrics">${metric('最低一口价',cash(last[1]),'较上次 '+changeRate(last[1],prev?.[1]))}
-      ${metric('加权中位价',cash(last[2]),'较上次 '+changeRate(last[2],prev?.[2]))}
+      ${hasMedian?metric('加权中位价',cash(last[2]),'较上次 '+changeRate(last[2],prev?.[2])):metric('前次最低价',cash(prev?.[1]??null),prev?fmt(prev[0],true):'尚无前次记录')}
       ${metric('区间最低 / 最高',lows.length?cash(Math.min(...lows))+' / '+cash(Math.max(...lows)):'—','按每次最低价计算')}
       ${metric('在售件数',count(last[3]||0),'快照 '+points.length+' 份')}</div>
     ${item.reference?`<div class="reference">近期参考价 ${cash(item.reference)}　当前偏离 ${changeRate(last[1],item.reference)}<small>前 12 份快照中 ${item.samples} 次有效最低价的中位数</small></div>`:''}
-    <div class="legend"><span>最低价</span><span>加权中位价</span><span>在售件数</span><small>截至 ${fmt(last[0],true)}</small></div>
+    <div class="legend"><span>最低价</span>${hasMedian?'<span>加权中位价</span>':'<span hidden></span>'}<span>在售件数</span><small>截至 ${fmt(last[0],true)}</small></div>
     <div id="timePlot" tabindex="0" aria-label="价格和在售数量，用左右方向键查看各次快照"></div>
     <div class="trend-hint">${icon('info')}<span>${message} 价格按单件计算，在售量不代表成交量。${item.variants>1?' 该物品包含多个变体。':''}</span></div>`;
   document.querySelectorAll('[data-window]').forEach(btn=>btn.onclick=()=>{trendWindow=+btn.dataset.window;syncHash('replace');showSeries()});
   trendObserver?.disconnect();
-  trendObserver=new ResizeObserver(()=>{if(page==='trend'&&$('timePlot'))drawHistory(points)});
+  trendObserver=new ResizeObserver(()=>{if(page==='trend'&&$('timePlot'))drawHistory(points,hasMedian)});
   trendObserver.observe($('timePlot'));
   $('historyTable').innerHTML=`<div class="split"><h3>快照明细</h3><button class="bare" id="saveHistory">${icon('download')}导出 CSV</button></div>
-    <div class="scroll-table"><table><thead><tr><th>扫描时间</th><th>最低单价</th><th>较上次</th><th>加权中位价</th><th>在售件数</th></tr></thead><tbody>${points.map(([t,low,median,units],i)=>`<tr><td>${fullTime(t)}</td><td>${cash(low)}</td><td>${changeRate(low,points[i-1]?.[1])}</td><td>${cash(median)}</td><td>${count(units||0)}</td></tr>`).reverse().join('')}</tbody></table></div>`;
+    <div class="scroll-table"><table><thead><tr><th>${web?'报价时间':'扫描时间'}</th><th>最低单价</th><th>较上次</th><th>${hasMedian?'加权中位价':'来源'}</th><th>在售件数</th></tr></thead><tbody>${points.map(([t,low,median,units],i)=>`<tr><td>${fullTime(t)}</td><td>${cash(low)}</td><td>${changeRate(low,points[i-1]?.[1])}</td><td>${hasMedian?cash(median):esc(sources.get(t)||'—')}</td><td>${count(units||0)}</td></tr>`).reverse().join('')}</tbody></table></div>`;
   $('saveHistory').onclick=()=>{
-    const csv=['扫描时间,物品ID,最低单价(铜),加权中位价(铜),一口价在售件数',...points.map(([t,low,median,qty])=>[fullTime(t),trendId,low,median,qty??0].join(','))].join('\r\n');
+    const csv=hasMedian
+      ?['扫描时间,物品ID,最低单价(铜),加权中位价(铜),一口价在售件数',...points.map(([t,low,median,qty])=>[fullTime(t),trendId,low,median,qty??0].join(','))].join('\r\n')
+      :['报价时间,物品ID,最低单价(铜),来源,一口价在售件数',...points.map(([t,low,median,qty])=>[fullTime(t),trendId,low,sources.get(t),qty??0].join(','))].join('\r\n');
     const a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
     a.download=`goldvein-${trendId}-${last[0]}.csv`;a.click();
@@ -193,12 +217,12 @@ function showSeries(){
   };
 }
 
-function drawHistory(points){
+function drawHistory(points,hasMedian=false){
   const el=$('timePlot'), width=el.clientWidth;
   if(width<100)return;
   const left=72,right=width-16,top=17,bottom=194,base=268;
   const start=points[0][0],end=points.at(-1)[0];
-  const values=points.flatMap(r=>r.slice(1,3)).filter(v=>v!=null);
+  const values=(hasMedian?points.flatMap(r=>r.slice(1,3)):points.map(r=>r[1])).filter(v=>v!=null);
   const hi=values.length?Math.max(...values):1,lo=values.length?Math.min(...values):0;
   const padding=(hi-lo)*.12||hi*.05;
   const ceiling=hi+padding,floor=Math.max(0,lo-padding);
@@ -220,27 +244,27 @@ function drawHistory(points){
       const cx=x(r[0]),cy=y(r[col]);
       path+=(points[i-1]?.[col]!=null?'L':'M')+cx+' '+cy;
       if(points.length<70||points[i-1]?.[col]==null||points[i+1]?.[col]==null)
-        dots+=`<circle cx="${cx}" cy="${cy}" r="${points.length===1?5:3}" fill="${c}" stroke="#131922" stroke-width="1.5"/>`;
+        dots+=`<circle cx="${cx}" cy="${cy}" r="${points.length===1?5:3}" fill="${c}" stroke="#140f0b" stroke-width="1.5"/>`;
     });
     return `<path d="${path}" stroke="${c}" stroke-width="2" fill="none"/>${dots}`;
   };
-  el.innerHTML=`<svg viewBox="0 0 ${width} 300" role="img" aria-label="最低价、按件数加权的中位价和在售件数">
+  el.innerHTML=`<svg viewBox="0 0 ${width} 300" role="img" aria-label="${hasMedian?'最低价、按件数加权的中位价和在售件数':'最低价和在售件数'}">
     ${Array.from({length:5},(_,i)=>{
       const p=floor+(ceiling-floor)*i/4;
-      return `<path stroke="#2b3542" stroke-dasharray="3 5" d="M${left} ${y(p)}H${right}"/><text x="${left-9}" y="${y(p)+4}" text-anchor="end">${values.length?priceLabel(p):''}</text>`;
+      return `<path stroke="#40301c" stroke-dasharray="3 5" d="M${left} ${y(p)}H${right}"/><text x="${left-9}" y="${y(p)+4}" text-anchor="end">${values.length?priceLabel(p):''}</text>`;
     }).join('')}
-    <path stroke="#303a48" d="M${left} ${base}H${right}M${left} 216H${right}"/>
+    <path stroke="#543f24" d="M${left} ${base}H${right}M${left} 216H${right}"/>
     <text x="${left-9}" y="231" text-anchor="end">${count(maxUnits)}</text><text x="${left-9}" y="267" text-anchor="end">0 件</text>
-    ${points.map(([t,,,n])=>{const h=n?Math.max(1,n/maxUnits*42):0;return `<rect fill="#648bc9" opacity=".8" x="${x(t)-barWidth/2}" y="${base-h}" width="${barWidth}" height="${h}" rx="2"/>`}).join('')}
-    ${drawLine(2,'#52d9af')}${drawLine(1,'#edbb70')}${labels}
-    <path id="cross" stroke="#b7c9e5" stroke-dasharray="3 4" opacity=".65"/></svg><div id="hoverQuote" hidden></div>`;
+    ${points.map(([t,,,n])=>{const h=n?Math.max(1,n/maxUnits*42):0;return `<rect fill="#b87838" opacity=".8" x="${x(t)-barWidth/2}" y="${base-h}" width="${barWidth}" height="${h}" rx="2"/>`}).join('')}
+    ${hasMedian?drawLine(2,'#3ee07b'):''}${drawLine(1,'#f5c84c')}${labels}
+    <path id="cross" stroke="#d4b375" stroke-dasharray="3 4" opacity=".65"/></svg><div id="hoverQuote" hidden></div>`;
   const tip=$('hoverQuote'),cross=$('cross');
   let index=points.length-1;
   function inspect(i){
     index=Math.max(0,Math.min(i,points.length-1));
     const [t,l,m,n]=points[index],px=x(t);
     cross.setAttribute('d',`M${px} 2V${base}`);
-    tip.innerHTML=`<b>${fullTime(t)}</b>${line('最低价',l==null?'—':exact(l))}${line('中位价',m==null?'—':exact(m))}${line('在售',count(n||0)+' 件')}`;
+    tip.innerHTML=`<b>${fullTime(t)}</b>${line('最低价',l==null?'—':exact(l))}${hasMedian?line('中位价',m==null?'—':exact(m)):''}${line('在售',count(n||0)+' 件')}`;
     tip.hidden=false;
     tip.style.left=Math.max(0,Math.min(width-tip.offsetWidth,px>width/2?px-tip.offsetWidth-12:px+12))+'px';
   }

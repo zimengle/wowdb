@@ -11,16 +11,17 @@ TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
 CACHE = ROOT / '.build-cache'
 DIST = ROOT / 'dist'
-MODULES = """assistant atlas build_db character creatures enchants encyclopedia engine export halls
-             importer item_prices leveling market paths raid_guides server t05 wow3d""".split()
+MODULES = """ah_prices assistant atlas build_db character creatures enchants encyclopedia engine export halls
+             importer item_prices keybinds leveling market paths raid_guides raid_prices server sync_tips t05 update_raid_prices wow3d""".split()
 BACKEND = '__init__ casc_reader db2_parser detector exporter schema'.split()
-PAGES = 'atlas char db gear history leveling raids talents tooltip'.split()
+PAGES = 'atlas char db gear history keybinds leveling raids talents tooltip'.split()
 FILES = (
     [f'{name}.py' for name in MODULES]
     + [f'vendor/wowdb/backend/{name}.py' for name in BACKEND]
     + [f'web/{name}.{ext}' for name in PAGES for ext in ('css', 'js')]
     + ['web/app.js', 'web/wow3d.js', 'web/index.html', 'web/style.css', 'web/logo.svg',
        'npc_displays.json', 'addon/GoldveinSync/GoldveinSync.lua', 'addon/GoldveinSync/GoldveinSync.toc',
+       'addon/GoldveinTips/GoldveinTips.lua', 'addon/GoldveinTips/GoldveinTips.toc',
        'addon/ForeverAH/ForeverAH.lua', 'addon/ForeverAH/ForeverAH.toc',
        'addon/ForeverAH/Snapshot.lua', 'addon/ForeverAH/Panel.lua']
 )

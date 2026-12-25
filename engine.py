@@ -503,7 +503,7 @@ def fixed_gear(r, catalog):
     catalog items remain eligible and are flagged `partialCache` by craft_plan."""
     if r['cls'] not in (2, 4) or r['low'] < 1 or r['name'].startswith('物品 #'):
         return False
-    if r['id'] in RANDOM_SUFFIX_GEAR:
+    if r['id'] in RANDOM_SUFFIX_GEAR or r.get('randomSuffix'):
         return False
     variants = r.get('variants') or []
     ref_name = catalog.get(r['id'], {}).get('name')

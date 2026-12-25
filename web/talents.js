@@ -159,9 +159,9 @@ function openTalentHall(cls, spec, code = '', push = true) {
   if (code) thPendingCode = code;
   if (page !== 'talents') {
     page = 'talents';
-    $('nav').querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === 'talents'));
+    if (typeof syncNavActive === 'function') syncNavActive('talents');
     $('title').textContent = pages.talents;
-    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'gear', 'char'].forEach(id => {
+    ['highlights', 'board', 'ledger', 'review', 'trend', 'leveling', 'db', 'gear', 'keybinds', 'char'].forEach(id => {
       if ($(id)) $(id).hidden = true;
     });
     if (typeof ghDispose3D === 'function') ghDispose3D();
@@ -362,8 +362,8 @@ function thRenderArrowsSvg(ti, nodes) {
     const x2 = (nd.col - 0.5) * 70;
     const y2 = (nd.row - 0.5) * 62;
     const lit = (thAlloc[ti][p.idx] || 0) >= p.max;
-    const stroke = lit ? '#f5c55a' : '#4a586f';
-    const fill = lit ? '#f5c55a' : '#4a586f';
+    const stroke = lit ? '#ffd100' : '#5e4729';
+    const fill = lit ? '#ffd100' : '#5e4729';
 
     if (p.col === nd.col) {
       // Straight vertical arrow downward
@@ -468,7 +468,10 @@ function renderTalentBody() {
       <div class="gh-cls-bar">${clsBtns}</div>
       <div class="th-row">
         <div class="th-specs">${specBtns}</div>
-        <button class="plain" data-th-to-gear="1" style="color:var(--gold)">查看该专精配装 Top 10 →</button>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <button class="plain" data-th-to-keybinds="1" style="color:var(--gold)">推荐动作条与键位 →</button>
+          <button class="plain" data-th-to-gear="1" style="color:var(--gold)">查看该专精配装 Top 10 →</button>
+        </div>
       </div>
       <div class="th-row">
         <div class="th-cats">${catBtns}</div>
@@ -612,7 +615,7 @@ function thOpenExportDialog() {
     <div class="actions" style="margin-top:8px">
       <button class="gold" id="th-copy-gif2">复制 GIF2 天赋码</button>
     </div>
-    <div style="margin:14px 0 4px;font-size:12px;color:#6ad4e8;font-weight:600">JSON 详细数据（含各天赋中文名与点数）</div>
+    <div style="margin:14px 0 4px;font-size:12px;color:var(--gold);font-weight:600">JSON 详细数据（含各天赋中文名与点数）</div>
     <textarea id="th-exp-json" class="gh-io-area" style="min-height:150px" readonly>${esc(jsonStr)}</textarea>
     <div class="actions" style="margin-top:8px">
       <button id="th-copy-json">复制 JSON</button>
@@ -640,7 +643,7 @@ function thOpenImportDialog() {
     </ul>
     <textarea id="th-imp-text" class="gh-io-area" placeholder="粘贴 GIF2 天赋码、三段数字码或 JSON…"></textarea>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap">
-      <label class="plain" style="cursor:pointer;font-size:12.5px;color:#6ad4e8">
+      <label class="plain" style="cursor:pointer;font-size:12.5px;color:var(--gold)">
         从 .json 文件载入 <input id="th-imp-file" type="file" accept=".json,application/json,text/plain" hidden>
       </label>
       <div class="actions" style="margin:0"><button class="gold" id="th-imp-go">解析并导入</button></div>
@@ -806,6 +809,11 @@ document.addEventListener('click', async e => {
       renderTalentBody();
       syncHash('replace');
     }
+    return;
+  }
+  if (d.thToKeybinds) {
+    const targetSpec = thSpec || thData?.specs?.[0]?.id || '';
+    if (typeof openKeybindsHall === 'function') openKeybindsHall(thCls, targetSpec);
     return;
   }
   if (d.thToGear) {

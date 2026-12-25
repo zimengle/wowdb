@@ -1,3 +1,254 @@
+// BGNext prices are in gold. Keep them independent of the selected AH snapshot (copper).
+let raidPriceRevision = null;
+let raidPriceError = false;
+const raidPriceRows = new Map();
+const raidPriceTokens = new Map();
+let raidSources = {};
+let raidSync = null;
+let raidPoll;
+const raidCacheKey = 'goldvein-public-prices-v1';
+
+// Older services expose only BGNext. Never combine their local sales with an
+// imported file's sample counts, or replace the live service's public feed.
+function readRaidExport(text) {
+  const data = JSON.parse(text);
+  const positive = n => Number.isFinite(n) && n > 0;
+  const id = n => Number.isSafeInteger(n) && n > 0;
+  if (data?.format !== 'goldvein-prices-v1' || !data.sources || !Array.isArray(data.rows)
+      || !data.rows.length || data.rows.length > 10000) throw Error();
+  const ids = new Set();
+  for (const r of data.rows) {
+    if (!id(r.id) || ids.has(r.id) || typeof r.name !== 'string' || !Number.isInteger(r.quality)
+        || !Number.isInteger(r.icon) || !Array.isArray(r.rewards) || !r.rewards.every(id)
+        || r.local !== undefined || !(r.qiandao || r.public)) throw Error();
+    ids.add(r.id);
+    const q = r.qiandao, g = r.public;
+    if (q && (![q.min,q.max,q.median,q.mean].every(positive) || !id(q.runs) || !id(q.count)
+        || !Array.isArray(q.weekly) || !q.weekly.every(w => typeof w.start === 'string' && id(w.count) && positive(w.mean)))) throw Error();
+    if (g && (!positive(g.mean) || !positive(g.median) || !id(g.days) || !id(g.runs))) throw Error();
+  }
+  return data;
+}
+
+async function importRaidExport(file) {
+  if (!file) return;
+  try {
+    if (file.size > 4 * 1024 * 1024) throw Error();
+    const text = await file.text();
+    const data = readRaidExport(text);
+    localStorage.setItem(raidCacheKey, text);
+    raidPriceRevision = null;
+    await syncRaidPrices(state.raidRevision, state.raidSync);
+    if (raidPriceError) throw Error();
+    toast(`已载入 ${data.rows.length} 种装备与信物的公开价格`);
+    if (page === 'db' && dbTab === 'raid-prices' && !dbView) loadDbContent();
+  } catch {
+    toast('无法导入，请选择更新脚本导出的 raid_public.json');
+  }
+}
+
+async function syncRaidPrices(revision, status) {
+  const changed = raidSync?.running !== status?.running || raidSync?.error !== status?.error;
+  raidSync = status;
+  if (status?.running) {
+    clearTimeout(raidPoll);
+    raidPoll = setTimeout(async () => {
+      try {
+        const next = await api('raid-update-status');
+        if (await syncRaidPrices(next.revision, next)) {
+          if (page === 'db' && (dbTab === 'raid-prices' || ['item', 'dungeon'].includes(dbView))) loadDbContent();
+          if (page === 'gear' && ghData) renderGearBody();
+        }
+      } catch { toast('暂时无法读取更新状态'); }
+    }, 1500);
+  }
+  if (revision === undefined) revision = -1;
+  if (revision === raidPriceRevision && !raidPriceError) return changed;
+  try {
+    const data = revision > 0 ? await api('db/raid-prices') : {revision, rows: []};
+    raidSources = data.sources || {};
+    raidPriceRows.clear();
+    raidPriceTokens.clear();
+    if (!status) {
+      try {
+        const text = localStorage.getItem(raidCacheKey);
+        if (text) {
+          const cached = readRaidExport(text);
+          raidSources = cached.sources;
+          for (const row of cached.rows) raidPriceRows.set(row.id, row);
+        }
+      } catch { toast('浏览器中的金团价格缓存不可用，请重新导入'); }
+    }
+    for (const row of data.rows) {
+      const cached = raidPriceRows.get(row.id);
+      raidPriceRows.set(row.id, cached ? {...cached, local: row.local} : row);
+    }
+    for (const row of raidPriceRows.values()) {
+      for (const reward of row.rewards) raidPriceTokens.set(reward, row);
+    }
+    raidPriceRevision = data.revision;
+    raidPriceError = false;
+  } catch {
+    if (raidPriceError) return false;
+    raidPriceError = true;
+  }
+  return true;
+}
+
+function raidQuote(id) {
+  return raidPriceRows.get(+id) || raidPriceTokens.get(+id);
+}
+
+function raidPriceText(row, id) {
+  const label = row.id === +id ? '金团中位' : '信物中位';
+  return label + ' · ' + [['qiandao','千岛'], ['local','本机'], ['public','GI']]
+    .filter(([key]) => row[key]).map(([key, name]) => {
+      const q = row[key];
+      const n = q.count ?? q.runs;
+      return `${name} ${count(q.median)} 金（${count(n)}${q.count ? '笔' : '团'}${q.lowSample || n < 3 ? '·样本少' : ''}${raidSources[key]?.error ? '·旧缓存' : ''}）`;
+    }).join(' · ');
+}
+
+function raidPriceHint(id) {
+  const row = raidQuote(id);
+  return row ? `<small class="rp-hint">${raidPriceText(row, id)}</small>` : '';
+}
+
+function raidPriceDetail(id, isRaid) {
+  const row = raidQuote(id);
+  if (!row && (!isRaid || raidPriceRevision === -1)) return '';
+  const q = row?.local, pub = row?.public, online = row?.qiandao;
+  return `<div class="db-section rp-detail">
+    <h3>金团成交参考<button class="plain" data-db-tab="raid-prices">金团价格表 ${icon('go')}</button></h3>
+    ${!row ? '<p class="muted">暂无成交样本</p>' : ''}
+    ${row && row.id !== +id ? `<p>兑换信物 <button class="plain q${row.quality}" data-db-open="item:${row.id}">${esc(row.name)}</button> 的拍卖价</p>` : ''}
+    ${online ? `<div class="rp-main"><strong>${count(online.median)} 金</strong>中位价
+      <small>千岛 · 近 4 周 ${online.count} 笔 / ${online.runs} 团${online.count < 3 ? ' · 样本少' : ''}${raidSources.qiandao?.error ? ' · 旧缓存' : ''}</small></div>
+      ${line('最低至最高', `${count(online.min)} – ${count(online.max)} 金`)}
+      ${line('成交均价', `${count(online.mean)} 金`)}
+      ${online.weekly.map(w => line(`${esc(w.start.slice(5))} 起 · ${w.count} 笔`, `周均 ${count(w.mean)} 金`)).join('')}` : ''}
+    ${q ? `<div class="rp-main"><strong>${count(q.median)} 金</strong>${q.count === 1 ? '成交价' : '中位价'}
+      <small>本机 BGNext · 近 30 天 ${q.count} 笔${q.count < 3 ? ' · 样本少' : ''}</small></div>
+      ${q.count > 1 ? line('最低至最高', `${count(q.min)} – ${count(q.max)} 金`) + line('成交均价', `${count(q.mean)} 金`) : ''}
+      ${q.recent.map(([ts, gold], i) => line(`${i ? '' : '最近成交 · '}${fmt(ts, true)}`, `${count(gold)} 金`)).join('')}` : ''}
+    ${pub ? line(`GI 公开 · 近 ${pub.days} 天 ${pub.runs} 团${pub.lowSample ? ' · 样本少' : ''}${raidSources.public?.error ? ' · 旧缓存' : ''}`,
+      `中位 ${count(pub.median)} 金 · 均价 ${count(pub.mean)} 金`) : ''}
+  </div>`;
+}
+
+async function updateRaidPrices() {
+  if (raidSync?.running) return;
+  const button = $('rpUpdate');
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch('/api/update-raid-prices', {method:'POST', headers:{'X-Goldvein-Sync':'1'}});
+    if (!res.ok) throw Error();
+    const status = await res.json();
+    await syncRaidPrices(status.revision, status);
+    if (page === 'db' && dbTab === 'raid-prices' && !dbView) loadDbContent();
+  } catch {
+    toast('更新请求失败，请检查本地服务');
+    if (button) button.disabled = false;
+  }
+}
+
+function raidSourceInfo(key, label, url) {
+  const s = raidSources[key] || {};
+  const status = s.error ? `${esc(s.error)} · ${s.updated ? '使用缓存' : '暂无缓存'}` :
+    s.pack ? '插件数据包' : s.ready === false ? `${count(s.runs)} 团 · 样本不足` :
+    s.runs ? `${count(s.runs)} 团` : '未同步';
+  return `<span><a href="${url}" target="_blank" rel="noopener noreferrer">${label} ↗</a> ${status}${s.updated ? ' · ' + fmt(s.updated, true) : ''}</span>`;
+}
+
+function raidMedianCell(q) {
+  if (!q) return '<td class="muted">—</td>';
+  const n = q.count ?? q.runs;
+  return `<td class="num amber">${count(q.median)} 金<small class="subnum">${count(n)}${q.count ? ' 笔' : ' 团'}${n < 3 || q.lowSample ? ' · 样本少' : ''}</small></td>`;
+}
+
+function renderRaidPrices(body) {
+  const legacy = !raidSync && raidPriceRevision !== null;
+  const all = [...raidPriceRows.values()];
+  const sources = ['qiandao', 'local', 'public'];
+  const groups = [['', '合并对照'], ['shared', '多来源'], ['qiandao', '千岛'], ['local', '本机 BGNext'], ['public', 'GearInsight']];
+  const group = groups.find(([key]) => key === dbFilters.rp)?.[0] || '';
+  const matches = (r, key) => !key || (key === 'shared' ? sources.filter(k => r[k]).length > 1 : !!r[key]);
+  const terms = dbQuery.toLowerCase().split(/\s+/);
+  const rows = all.filter(r => {
+    const text = `${r.name} ${r.id} ${r.slot} ${r.source}`.toLowerCase();
+    return matches(r, group) && terms.every(t => text.includes(t));
+  });
+  const single = sources.includes(group);
+  const showGI = all.some(r => r.public);
+  const value = r => {
+    if (sources.includes(dbSort)) return r[dbSort]?.median;
+    const q = single ? r[group] : r.qiandao || r.local || r.public;
+    if (dbSort === 'sales') return q.count ?? q.runs;
+    if (dbSort === 'mean') return q.mean;
+    if (dbSort === 'recent') return r.local?.recent[0][0];
+    return q.median;
+  };
+  rows.sort((a, b) => {
+    const x = value(a), y = value(b);
+    if (x == null || y == null) return Number(x == null) - Number(y == null);
+    return (x - y) * (dbDesc ? -1 : 1) || a.id - b.id;
+  });
+  const per = 25;
+  dbPg = Math.min(dbPg, Math.max(1, Math.ceil(rows.length / per)));
+  const header = single
+    ? dbSortTh('median', '中位价') + dbSortTh('mean', '均价') + dbSortTh('sales', group === 'public' ? '团数' : '成交笔数')
+      + (group !== 'public' ? '<th>最低 – 最高</th>' : '') + (group === 'local' ? dbSortTh('recent', '最近成交') : '')
+    : dbSortTh('qiandao','千岛中位') + dbSortTh('local','本机中位') + (showGI ? dbSortTh('public', 'GI 中位') : '');
+  const cells = r => {
+    if (!single) return raidMedianCell(r.qiandao) + raidMedianCell(r.local) + (showGI ? raidMedianCell(r.public) : '');
+    const q = r[group];
+    return raidMedianCell(q) + `<td>${count(q.mean)} 金</td><td>${count(q.count ?? q.runs)}</td>`
+      + (group !== 'public' ? `<td>${count(q.min)} – ${count(q.max)} 金</td>` : '')
+      + (group === 'local' ? `<td>${count(q.recent[0][1])} 金<small class="subnum">${fmt(q.recent[0][0])}</small></td>` : '');
+  };
+  const message = raidPriceError ? '读取金团记录失败，正在重试。' : raidSync?.error;
+  const unavailable = group === 'public' && !showGI && raidSources.public?.ready === false;
+  body.innerHTML = `<section class="box rp-list">
+    <div class="rp-head">
+      <div><h2>金团成交价</h2><span>${count(all.length)} 种装备与信物</span></div>
+      ${raidSync ? `<button id="rpUpdate" ${raidSync.running ? 'disabled' : ''}>${icon('sync')}${raidSync.running ? '正在更新…' : '更新网络价格'}</button>` :
+        legacy ? '<button id="rpImport">导入公开价格</button><input hidden type="file" id="rpFile" accept=".json">' : ''}
+      ${legacy ? `<div class="rp-legacy">${raidSources.qiandao ? '正在使用浏览器保存的公开价格。' : '当前服务不支持网络更新，请导入 data/raid_public.json。'}关闭旧服务并重新运行 ${esc(state.launcher)} 可启用自动更新。</div>` : ''}
+      <div class="rp-status">
+        ${raidSourceInfo('qiandao','千岛 · 近 4 周','https://qiandao.com/wow-market/raid-prices')}
+        <span>本机 BGNext · 近 30 天 · ${count(all.reduce((n,r) => n + (r.local?.count || 0), 0))} 笔</span>
+        ${raidSourceInfo('public','GearInsight','https://gearinsight.cn/wow/forever/gprice')}
+      </div>
+      <div class="pills">${groups.map(([k, label]) => `<button class="pill ${group === k ? 'active' : ''}" data-rp="${k}">${label} ${count(all.filter(r => matches(r, k)).length)}</button>`).join('')}</div>
+      <span>按物品 ID 对照，各来源独立统计。点击装备查看明细。${raidSync?.tips ? '更新时同步金脉装备插件，完成后在游戏内输入 /reload。' : ''}</span>
+    </div>
+    ${message ? `<p class="note">${esc(message)}</p>` : ''}
+    ${rows.length ? `<div class="tablewrap"><table class="db-table"><thead><tr>
+      <th>装备 / 信物</th>${header}<th>掉落来源</th>
+      </tr></thead><tbody>${rows.slice((dbPg - 1) * per, dbPg * per).map(r => `<tr tabindex="0" data-db-open="item:${r.id}" data-tt-item="${r.id}">
+          <td><div class="item">${dbIcon(r)}<div><div class="name q${r.quality}">${esc(r.name)}</div><small>${esc(r.slot)} · #${r.id}</small></div></div></td>
+          ${cells(r)}
+          <td class="rp-source">${esc(r.source || '—')}</td>
+        </tr>`).join('')}</tbody></table></div>${dbPagination(rows.length, dbPg, per)}` :
+      empty(unavailable ? 'GearInsight 公开场次不足，暂未发布单件价格' : raidPriceRevision === null || raidSync?.running ? '正在读取金团记录…' :
+        dbQuery ? '没有匹配的装备，试试物品 ID 或首领名' : group === 'local' ? '暂无本机成交。使用 BGNext 自动拍卖后，输入 /reload 写入存档。' : '当前分组暂无可用成交价')}
+  </section>`;
+  body.querySelectorAll('[data-rp]').forEach(b => b.onclick = () => {
+    dbFilters.rp = b.dataset.rp;
+    if (!dbFilters.rp) delete dbFilters.rp;
+    dbPg = 1;
+    dbSort = '';
+    dbDesc = true;
+    syncHash('push');
+    loadDbContent();
+  });
+  if ($('rpUpdate')) $('rpUpdate').onclick = updateRaidPrices;
+  if ($('rpImport')) {
+    $('rpImport').onclick = () => $('rpFile').click();
+    $('rpFile').onchange = e => importRaidExport(e.target.files[0]);
+  }
+}
+
 // Raid guides are independent of loot filters. A build is optional for every assignment.
 let raidCatalog;
 const RAID_ROLES = {tank: '坦克', heal: '治疗', melee: '近战', ranged: '远程'};

@@ -1,105 +1,168 @@
-/* Talent Hall (天赋大厅) styles matching Goldvein obsidian-gold theme */
-.th-top{padding:16px 20px;margin-bottom:16px;display:flex;flex-direction:column;gap:12px}
+/* Talent Hall (天赋大厅) — Classic WoW Bronze & Crimson RPG Theme */
+.th-top{padding:15px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:11px}
 .th-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .th-specs,.th-cats{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.th-cat-btn{height:31px;padding:0 12px;font-size:12.5px;border-radius:7px;background:#141b25;border:1px solid var(--edge);color:var(--muted)}
-.th-cat-btn:hover{color:var(--fg);border-color:#445269;background:#1b2534}
-.th-cat-btn.active{color:#6ad4e8;background:#142834;border-color:#2b647d;font-weight:600}
+.th-cat-btn{
+  height:31px;padding:0 12px;font-size:12.5px;border-radius:3px;
+  background:var(--btn-bg);border:1px solid #594326;color:#c7b79c;
+}
+.th-cat-btn:hover{color:var(--gold-hi);border-color:#9e773e;background:var(--btn-hover)}
+.th-cat-btn.active{
+  color:var(--gold-hi);background:var(--btn-crimson);border-color:#a88044;font-weight:650;
+}
 
-.th-status-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;border-top:1px solid #1e2633}
+.th-status-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;border-top:1px solid #44331d}
 .th-stats-inline{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:13px}
-.th-pts-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:8px;background:#101620;border:1px solid #2b374a;color:#cfd9e8}
+.th-pts-pill{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:3px;
+  background:var(--input);border:1px solid #594326;color:#dfd4c1;box-shadow:var(--well-shadow);
+}
 .th-pts-pill b{color:var(--gold);font-size:14.5px}
-.th-pts-pill.full b{color:#52d9af}
+.th-pts-pill.full b{color:var(--green)}
 .th-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 
 /* Recommended Builds Strip */
-.th-recs{padding:16px 20px;margin-bottom:16px}
-.th-recs-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.th-recs{padding:15px 18px;margin-bottom:16px}
+.th-recs-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px;flex-wrap:wrap}
 .th-recs-head h2{font-size:15.5px;color:var(--gold);font-weight:650;display:flex;align-items:center;gap:8px}
 .th-plan-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:9px}
-.th-plan-card{display:flex;flex-direction:column;gap:6px;padding:11px 13px;border-radius:10px;background:#101620;border:1px solid #232d3d;text-align:left;height:auto;width:100%;align-items:stretch;justify-content:flex-start;white-space:normal;transition:border-color .15s,background .15s}
-.th-plan-card:hover{border-color:#465772;background:#161f2e}
-.th-plan-card.active{border-color:var(--gold);background:linear-gradient(120deg,#292115,#121925);box-shadow:0 0 0 1px #edbb7044}
+.th-plan-card{
+  display:flex;flex-direction:column;gap:6px;padding:11px 13px;border-radius:3px;
+  background:#110d09;border:1px solid #483620;text-align:left;height:auto;width:100%;
+  align-items:stretch;justify-content:flex-start;white-space:normal;
+  box-shadow:inset 0 1px 0 rgba(255,216,130,.05);text-shadow:none;color:var(--fg);
+  transition:border-color .15s,background .15s;
+}
+.th-plan-card:hover{border-color:#9e773e;background:#1e1710;color:var(--fg)}
+.th-plan-card.active{
+  border-color:var(--gold);
+  background:linear-gradient(120deg,rgba(128,28,20,.38),#1b140d);
+  box-shadow:inset 0 0 0 1px rgba(245,200,76,.32);
+}
 .th-plan-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.th-plan-name{font-size:13.5px;font-weight:620;color:#eaf0f8;line-height:1.35}
+.th-plan-name{font-size:13.5px;font-weight:650;color:var(--fg);line-height:1.35}
+.th-plan-card.active .th-plan-name{color:var(--gold-hi)}
 .th-plan-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
-.th-split{font:650 12px/1 "Segoe UI",monospace;color:var(--gold);padding:2px 7px;border-radius:5px;background:#241e14;border:1px solid #4a3b22}
+.th-split{
+  font:700 12px/1 "Segoe UI",monospace;color:var(--gold);
+  padding:3px 7px;border-radius:3px;background:#221910;border:1px solid #6b512c;
+}
 
 /* Plan Strategy Note & Leveling Sequence */
-.th-note-box{margin-top:12px;padding:12px 14px;border-radius:9px;background:#0e1520;border:1px solid #263246;font-size:13px;line-height:1.65;color:#cbd5e4}
+.th-note-box{
+  margin-top:12px;padding:12px 14px;border-radius:3px;
+  background:var(--inset);border:1px solid #4e3b22;box-shadow:var(--well-shadow);
+  font-size:13px;line-height:1.65;color:#dfd4c1;
+}
 .th-note-title{font-weight:650;color:var(--gold);margin-bottom:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.th-seq-details{margin-top:10px;border-top:1px dashed #253145;padding-top:8px}
-.th-seq-details summary{cursor:pointer;color:#6ad4e8;font-size:12.5px;font-weight:600;user-select:none}
+.th-seq-details{margin-top:10px;border-top:1px dashed #4a3720;padding-top:8px}
+.th-seq-details summary{cursor:pointer;color:var(--gold);font-size:12.5px;font-weight:600;user-select:none}
 .th-seq-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:6px;margin-top:10px}
-.th-seq-step{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:7px;background:#121a26;border:1px solid #222e40;font-size:12px}
-.th-seq-lv{font:700 11px/1 "Segoe UI",sans-serif;color:#edbb70;background:#241f15;border:1px solid #4e3f24;border-radius:4px;padding:2px 5px;flex-shrink:0}
-.th-seq-ico{width:20px;height:20px;border-radius:4px;border:1px solid #3c4b63;overflow:hidden;flex-shrink:0}
+.th-seq-step{
+  display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:3px;
+  background:#17110c;border:1px solid #44331d;font-size:12px;
+}
+.th-seq-lv{
+  font:700 11px/1 "Segoe UI",sans-serif;color:var(--gold);
+  background:#281e12;border:1px solid #69502c;border-radius:2px;padding:2px 5px;flex-shrink:0;
+}
+.th-seq-ico{width:20px;height:20px;border-radius:2px;border:1px solid #6e532d;overflow:hidden;flex-shrink:0}
 .th-seq-ico img{width:100%;height:100%;object-fit:cover;display:block}
-.th-seq-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d6e0ee}
+.th-seq-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e5dac7}
 
 /* Raid Boss WCL Builds Grid */
 .th-raid-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .th-boss-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:10px}
-.th-boss-card{padding:12px 14px;border-radius:10px;background:#101620;border:1px solid #232d3d;display:flex;flex-direction:column;gap:8px}
+.th-boss-card{
+  padding:12px 14px;border-radius:3px;background:#110d09;border:1px solid #4c3921;
+  display:flex;flex-direction:column;gap:8px;
+}
 .th-boss-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.th-boss-head b{font-size:13.5px;color:#edf2fa}
+.th-boss-head b{font-size:13.5px;color:var(--gold-hi)}
 .th-boss-head small{color:var(--muted);font-size:11.5px}
-.th-boss-opt{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:7px;background:#151e2c;border:1px solid #273449;height:auto;width:100%;font-size:12px}
-.th-boss-opt:hover{border-color:var(--gold);background:#1c2534}
-.th-boss-opt.active{border-color:var(--gold);background:#2a2216}
+.th-boss-opt{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 9px;border-radius:3px;background:#1b140e;border:1px solid #4c3921;
+  height:auto;width:100%;font-size:12px;color:var(--fg);box-shadow:none;text-shadow:none;
+}
+.th-boss-opt:hover{border-color:var(--gold);background:#281e14;color:var(--gold-hi)}
+.th-boss-opt.active{border-color:var(--gold);background:var(--btn-crimson);color:var(--gold-hi)}
 
 /* Classic 3-Tree Talent Calculator */
-.th-trees{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
-.th-tree{padding:0;overflow:hidden;background:linear-gradient(180deg,#151c27 0%,#0f141d 100%)}
-.th-tree-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 15px;background:#111722;border-bottom:1px solid #232d3d}
+.th-trees{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.th-tree{padding:0;overflow:hidden;background:linear-gradient(180deg,#1a140e 0%,#100c08 100%)}
+.th-tree-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 14px;
+  background:var(--bar-bg);border-bottom:1px solid #5c4527;
+}
 .th-tree-title{display:flex;align-items:center;gap:9px;min-width:0}
-.th-tree-ico{width:28px;height:28px;border-radius:6px;border:1px solid #4e5e78;overflow:hidden;flex-shrink:0;background:#0a0f16}
+.th-tree-ico{width:28px;height:28px;border-radius:3px;border:1px solid #8a6836;overflow:hidden;flex-shrink:0;background:#0a0705}
 .th-tree-ico img{width:100%;height:100%;object-fit:cover;display:block}
-.th-tree-title h3{font-size:14.5px;font-weight:650;color:#eef3fa}
+.th-tree-title h3{font-size:14.5px;font-weight:700;color:var(--gold)}
 .th-tree-title small{display:block;font-size:11px;color:var(--muted)}
 .th-tree-right{display:flex;align-items:center;gap:8px}
-.th-tree-pts{font:700 14px/1 "Segoe UI",sans-serif;color:var(--gold);min-width:24px;text-align:right}
-.th-tree-clear{height:24px;padding:0 8px;font-size:11.5px;border-radius:5px;background:#182130;border:1px solid #2d3a4e;color:#99a8bd}
-.th-tree-clear:hover{border-color:#f18c84;color:#f18c84}
+.th-tree-pts{font:700 14px/1 "Segoe UI",sans-serif;color:var(--gold-hi);min-width:24px;text-align:right}
+.th-tree-clear{height:24px;padding:0 8px;font-size:11.5px;border-radius:3px}
+.th-tree-clear:hover{border-color:#c94c42;color:#ffaba4;background:var(--btn-crimson)}
 
 /* Fixed 280x434 coordinate canvas for pinpoint prerequisite arrows */
-.th-canvas-wrap{padding:12px 10px 16px;display:flex;justify-content:center;background:radial-gradient(ellipse at 50% 0%,#1a243440,transparent 70%)}
+.th-canvas-wrap{
+  padding:12px 10px 16px;display:flex;justify-content:center;
+  background:radial-gradient(ellipse at 50% 0%,rgba(120,82,34,.18),transparent 72%),#100c08;
+}
 .th-canvas{position:relative;width:280px;height:434px;flex-shrink:0}
 .th-arrows{position:absolute;inset:0;width:280px;height:434px;pointer-events:none;z-index:1}
 .th-grid{position:relative;z-index:2;display:grid;grid-template-columns:repeat(4,70px);grid-template-rows:repeat(7,62px);width:280px;height:434px}
-.th-node{position:relative;width:44px;height:44px;margin:auto;padding:0;border-radius:8px;border:2px solid #3c485c;background:#0c1118;overflow:visible;cursor:pointer;transition:transform .1s,border-color .15s,box-shadow .15s;user-select:none}
-.th-node:hover{transform:scale(1.06);z-index:4}
-.th-node-ico{width:100%;height:100%;border-radius:6px;overflow:hidden;display:block;background:#0a0f16}
+.th-node{
+  position:relative;width:44px;height:44px;margin:auto;padding:0;
+  border-radius:4px;border:2px solid #594326;background:#090705;
+  overflow:visible;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.75);
+  transition:transform .1s,border-color .15s,box-shadow .15s;user-select:none;
+}
+.th-node:hover{transform:scale(1.06);z-index:4;background:#090705}
+.th-node-ico{width:100%;height:100%;border-radius:2px;overflow:hidden;display:block;background:#090705}
 .th-node-ico img{width:100%;height:100%;object-fit:cover;display:block;transform:scale(1.06)}
 
 /* Node Visual States (Classic WoW Authentic Colors) */
-.th-node.locked{border-color:#2e3746}
-.th-node.locked .th-node-ico img{filter:grayscale(.95) brightness(.45)}
-.th-node.avail{border-color:#34a86e;box-shadow:0 0 8px #34a86e33}
-.th-node.avail .th-node-ico img{filter:brightness(.92)}
-.th-node.part{border-color:#45e085;box-shadow:0 0 10px #45e08544}
-.th-node.full{border-color:#f5c55a;box-shadow:0 0 12px #f5c55a55}
+.th-node.locked{border-color:#3d3020}
+.th-node.locked .th-node-ico img{filter:grayscale(.95) brightness(.42)}
+.th-node.avail{border-color:#34a86e;box-shadow:0 0 8px rgba(52,168,110,.35)}
+.th-node.avail .th-node-ico img{filter:brightness(.94)}
+.th-node.part{border-color:#45e085;box-shadow:0 0 10px rgba(69,224,133,.42)}
+.th-node.full{border-color:#ffd100;box-shadow:0 0 12px rgba(255,209,0,.45)}
 
-.th-rk{position:absolute;right:-6px;bottom:-6px;min-width:26px;height:16px;padding:0 4px;border-radius:5px;background:#0b1017ee;border:1px solid #3a4659;font:700 10.5px/14px "Segoe UI",sans-serif;text-align:center;color:#93a2b8;pointer-events:none}
+.th-rk{
+  position:absolute;right:-6px;bottom:-6px;min-width:26px;height:16px;padding:0 4px;
+  border-radius:3px;background:#0c0907ee;border:1px solid #574226;
+  font:700 10.5px/14px "Segoe UI",sans-serif;text-align:center;color:#a8987e;pointer-events:none;
+}
 .th-node.avail .th-rk{color:#52e396;border-color:#2b754f}
 .th-node.part .th-rk{color:#52f09c;border-color:#3aa86c}
-.th-node.full .th-rk{color:#ffd670;border-color:#b88a2e;background:#241c0cee}
+.th-node.full .th-rk{color:#ffd670;border-color:#b88a2e;background:#241a0cee}
 
-.th-tag-dot{position:absolute;left:-5px;top:-5px;padding:0 4px;height:14px;border-radius:4px;font:700 9.5px/14px "Segoe UI",sans-serif;pointer-events:none;box-shadow:0 1px 4px #000a}
+.th-tag-dot{
+  position:absolute;left:-5px;top:-5px;padding:0 4px;height:14px;border-radius:2px;
+  font:700 9.5px/14px "Segoe UI",sans-serif;pointer-events:none;box-shadow:0 1px 4px #000a;
+}
 .th-tag-dot.new{background:#12382b;border:1px solid #37c98d;color:#66f2b6}
-.th-tag-dot.changed{background:#132e42;border:1px solid #48a7e0;color:#82d4ff}
+.th-tag-dot.changed{background:#3a2410;border:1px solid #c9923e;color:#ffd87c}
 
 /* Floating WoW Talent Tooltip */
-#th-tooltip{position:fixed;z-index:9999;max-width:340px;min-width:230px;padding:11px 13px;border-radius:9px;background:rgba(10,15,24,.97);border:1px solid #596982;box-shadow:0 12px 34px rgba(0,0,0,.72),inset 0 0 0 1px rgba(237,187,112,.14);color:#e8eef7;font-size:12.5px;line-height:1.5;pointer-events:none}
+#th-tooltip{
+  position:fixed;z-index:9999;max-width:340px;min-width:230px;padding:11px 13px;border-radius:4px;
+  background:linear-gradient(180deg,rgba(20,15,10,.97),rgba(11,8,6,.98));
+  border:1px solid #8a6836;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.85),0 12px 34px rgba(0,0,0,.85);
+  color:#f2eadb;font-size:12.5px;line-height:1.5;pointer-events:none;
+}
 #th-tooltip .tt-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px}
 #th-tooltip .tt-nm{font-size:14px;font-weight:700;color:#fff}
-#th-tooltip .tt-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:#9bb0cc;margin-bottom:6px}
+#th-tooltip .tt-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:#b8a88e;margin-bottom:6px}
 #th-tooltip .tt-req{color:#ff6b6b;font-size:12px;margin-bottom:6px}
 #th-tooltip .tt-desc{color:#ffd100;margin-bottom:5px}
-#th-tooltip .tt-next-lbl{color:#8fa6c2;font-size:11.5px;margin-top:6px;padding-top:5px;border-top:1px solid #243044}
+#th-tooltip .tt-next-lbl{color:#a8987e;font-size:11.5px;margin-top:6px;padding-top:5px;border-top:1px solid #44331d}
 #th-tooltip .tt-next{color:#66f0a5;margin-top:2px}
-#th-tooltip .tt-foot{margin-top:7px;padding-top:6px;border-top:1px solid #202b3d;font-size:11px;color:#7e8fa6;display:flex;justify-content:space-between;gap:8px}
+#th-tooltip .tt-foot{margin-top:7px;padding-top:6px;border-top:1px solid #3c2d1b;font-size:11px;color:#8e7e67;display:flex;justify-content:space-between;gap:8px}
 
 @media(max-width:1040px){
   .th-trees{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}

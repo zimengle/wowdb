@@ -12,4 +12,4 @@ if [[ ! -s data/wow_full_database.db ]]; then
     python3 -X utf8 -u build_db.py
 fi
 
-exec python3 -X utf8 -u server.py --open
+exec python3 -X utf8 -u server.py --open --sync-tips

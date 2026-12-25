@@ -1,11 +1,11 @@
-/* Quest log, creature inspection and area maps */
+/* Quest log, creature inspection and area maps — Classic WoW Bronze & Parchment */
 .field-guide {
   display:grid;
   grid-template-columns:minmax(350px,2fr) minmax(0,3fr);
   align-items:start;
-  gap:18px;
+  gap:16px;
 }
-.guide-more {margin-top:18px}
+.guide-more {margin-top:16px}
 .journal-row td:first-child {position:relative;padding-left:50px}
 .journal-row td:first-child:before,.atlas-symbol {
   display:inline-grid;place-items:center;flex:none;
@@ -20,19 +20,21 @@
 .atlas-symbol.both {font-size:15px}
 .atlas-symbol.entrance {background:#423271;color:#fff;border-color:#cfb3ff}
 .atlas-symbol.objective,.atlas-symbol.spawn {background:#851f13;color:#fff5bf;font:13px/1 sans-serif;border-color:#ffcf72}
+
 .journal,.atlas,.creature-card {
-  border:1px solid #755632;border-radius:9px;background:#15191f;
-  box-shadow:inset 0 0 0 2px #100f0d,0 6px 20px #0002;
+  border:1px solid #7c5d31;border-radius:4px;
+  background:linear-gradient(180deg,#1c150f 0%,#130e0a 100%);
+  box-shadow:inset 0 0 0 2px #0b0805,0 8px 24px rgba(0,0,0,.72);
 }
 .journal-bar,.atlas-bar {
-  display:flex;align-items:center;gap:12px;min-height:52px;padding:9px 17px;
-  background:linear-gradient(#ffffff08,transparent 55%,#0002),linear-gradient(90deg,#39291c,#221d18);
-  color:#f7d48f;border-bottom:1px solid #a17941;
-  box-shadow:inset 0 0 0 3px #15110d,inset 0 0 0 4px #b5823a50;
+  display:flex;align-items:center;gap:12px;min-height:50px;padding:8px 16px;
+  background:linear-gradient(180deg,#2d2217 0%,#1d150e 55%,#140f0a 100%);
+  color:var(--gold);border-bottom:1px solid #8a6836;
+  box-shadow:inset 0 0 0 2px #0d0a07,inset 0 1px 0 rgba(255,218,136,.16);
 }
 .journal-bar {justify-content:space-between}
-.journal-bar b,.atlas-bar strong {font-size:16px;letter-spacing:1.5px}
-.journal-bar span {font-size:12px;color:#dbc097}
+.journal-bar b,.atlas-bar strong {font-size:15.5px;letter-spacing:1.2px;text-shadow:0 1px 2px #000}
+.journal-bar span {font-size:12px;color:#d6bc92}
 .journal-paper {
   margin:4px;padding:24px clamp(16px,1.85vw,32px) 18px;
   color:#39200d;overflow-wrap:anywhere;
@@ -41,12 +43,12 @@
     radial-gradient(ellipse at 75% 25%,#fff2c3ab,transparent 58%),
     linear-gradient(120deg,#edc580,#f0d193 50%,#d9aa61);
   box-shadow:inset 0 0 6px #563000cc,inset 0 0 44px #84440877;
-  border:1px solid #d8b069;
+  border:1px solid #c99d54;border-radius:2px;
 }
 .journal-heading,.journal-contact,.journal-flags,.journal-payout {display:flex;align-items:center;gap:10px}
 .journal-heading {gap:14px;font-size:12px;color:#684516}
 .journal-heading .atlas-symbol {width:44px;height:44px;font-size:38px;outline:1px solid #784313;outline-offset:2px}
-.journal-paper h2,.journal-paper h3 {font-family:STKaiti,KaiTi,"Songti SC",SimSun,serif;color:#382008}
+.journal-paper h2,.journal-paper h3 {font-family:STKaiti,KaiTi,"Songti SC",SimSun,serif;color:#382008;text-shadow:none}
 .journal-paper h2 {font-size:clamp(21px,1.7vw,28px);line-height:1.35;margin-bottom:3px}
 .journal-flags {gap:6px;flex-wrap:wrap;margin:14px 0}
 .journal-flags .badge {margin:0;background:#372514;color:#ffdf9f;border:1px solid #826237}
@@ -60,33 +62,36 @@
 .journal-contact .db-chips {margin:0;gap:4px}
 .journal-contact .db-chip.link:not([data-db-open^="item:"]) {
   border:1px solid transparent;background:transparent;color:#572800;
-  font-size:14px;padding:2px 4px;flex-wrap:wrap;justify-content:start;
+  font-size:14px;padding:2px 4px;flex-wrap:wrap;justify-content:start;box-shadow:none;text-shadow:none;
 }
 .journal-contact .db-chip.link:hover {text-decoration:underline}
 .journal-contact small,.journal-en {color:#705126}
 .journal-en {margin-top:10px;font:italic 14px Georgia,serif}
-.journal-rewards {padding:15px 22px 20px}
+.journal-rewards {padding:15px 20px 18px}
 .journal-payout {color:var(--gold);flex-wrap:wrap;gap:8px 16px}
 .journal-payout b {margin-right:auto;font-size:16px;letter-spacing:1px}
-.journal-rewards .db-section {padding-top:10px;margin-top:10px;border-color:#ffffff14}
-.journal-rewards h3 {color:#cec5b5;font-size:13px}
+.journal-rewards .db-section {padding-top:10px;margin-top:10px;border-color:#3c2d1b}
+.journal-rewards h3 {color:#d8c8ae;font-size:13px}
 .journal-rewards .db-boss-items {grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+
 .atlas {min-width:0}
-.atlas-bar {padding:8px 13px 8px 17px;flex-wrap:wrap;gap:7px}
-.atlas-bar select {max-width:52%;height:31px;color:#ffdb8f;border-color:#866439;background-color:#221c14}
+.atlas-bar {padding:8px 13px 8px 16px;flex-wrap:wrap;gap:7px}
+.atlas-bar select {max-width:52%;height:31px;color:#ffdb8f;border-color:#7d5e31;background-color:var(--input)}
 .atlas-controls,.creature-tools {display:flex;gap:5px;margin-left:auto}
 .atlas-controls button,.creature-tools button {
   height:30px;min-width:30px;padding:0 8px;color:#ffe2a0;
-  background:linear-gradient(#453427,#201813);border:1px solid #8c6538;border-radius:5px;
+  background:var(--btn-bg);border:1px solid #7c5d31;border-radius:3px;
 }
-.atlas-controls button:hover,.creature-tools button:hover,.creature-tools button[aria-pressed=true] {border-color:#ffdf95;background:#5c4125}
-.atlas-window {position:relative;margin:4px;aspect-ratio:3/2;overflow:hidden;isolation:isolate;user-select:none;background:#211c16}
+.atlas-controls button:hover,.creature-tools button:hover,.creature-tools button[aria-pressed=true] {
+  border-color:var(--gold);background:var(--btn-crimson);color:#fff2c6;
+}
+.atlas-window {position:relative;margin:4px;aspect-ratio:3/2;overflow:hidden;isolation:isolate;user-select:none;background:#140f0b;border:1px solid #44331d}
 .atlas-surface,.atlas-pins,.atlas-surface img,.atlas-status {position:absolute;inset:0;width:100%;height:100%}
 .atlas-status,.creature-status {display:grid;place-items:center;color:#e7c891;padding:22px;text-align:center}
 .atlas-window.zoomed {cursor:grab;touch-action:none}
 .atlas-window.zoomed:active {cursor:grabbing}
 .atlas-pin,.atlas-pin:hover {
-  position:absolute;width:26px;height:26px;border:0;padding:0;background:none;
+  position:absolute;width:26px;height:26px;border:0;padding:0;background:none;box-shadow:none;
   transform:translate(-50%,-50%) scale(var(--pin-size,1));border-radius:50%;
 }
 .atlas-pin .atlas-symbol {width:26px;height:26px;border-width:2px;box-shadow:0 0 0 1.5px #311805,0 2px 5px #000c}
@@ -98,36 +103,39 @@
 .atlas-pin.selected {z-index:3;outline:2px solid white;outline-offset:2px;box-shadow:0 0 0 6px #3e1c08ae,0 0 15px 5px #ffde69}
 .atlas-pin:hover,.atlas-pin:focus-visible {z-index:4;outline:3px solid #fff;outline-offset:1px}
 .atlas-readout,.atlas-key,.atlas-points>div {display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap}
-.atlas-readout {padding:9px 15px;font-size:13px;color:#d4dce6}
+.atlas-readout {padding:9px 15px;font-size:13px;color:#dfd4c1}
 .atlas-readout b {color:var(--gold)}
 .atlas-readout button {color:#ffe6b3}
 .atlas-key {max-height:136px;overflow:auto;padding:3px 12px 7px;gap:5px}
 .atlas-key button,.atlas-points button {font-size:12px;height:auto;padding:4px 8px;white-space:normal}
-.atlas-key button.selected {border-color:#efbc77;color:var(--gold)}
+.atlas-key button.selected {border-color:var(--gold);color:var(--gold-hi);background:var(--btn-crimson)}
 .atlas-key .atlas-symbol {height:19px;width:19px;font-size:15px}
 .atlas-key .objective {font-size:10px}
-.atlas-points {padding:9px 16px 12px;border-top:1px solid #ffffff10}
-.atlas-points summary {font-size:12px;color:#b2bfce;cursor:pointer}
+.atlas-points {padding:9px 15px 12px;border-top:1px solid #3c2d1b}
+.atlas-points summary {font-size:12px;color:#c7b598;cursor:pointer}
 .atlas-points>div {max-height:170px;overflow:auto;gap:4px;margin-top:10px}
 .atlas.no-zone .atlas-controls,.atlas.no-zone details,.atlas-key:empty,.atlas-readout:empty {display:none}
 .atlas.no-zone .atlas-window {aspect-ratio:auto;min-height:165px}
-.creature-card {background:linear-gradient(135deg,#1e2229,#101319)}
-.creature-card .db-hero {padding:17px 22px;border-color:#89623266}
-.creature-card h2 {color:#ffda91}
+
+.creature-card {background:linear-gradient(180deg,#1c150f,#110d09)}
+.creature-card .db-hero {padding:16px 20px;border-color:#5b4426}
+.creature-card h2 {color:var(--gold)}
 .creature-card .db-hero small {font-size:14px}
 .creature-view {
   position:relative;height:clamp(320px,30vw,510px);
-  background:radial-gradient(ellipse 34% 6% at 50% 89%,#060709dd,transparent),
-    radial-gradient(ellipse 55% 16% at 50% 90%,#64523666,transparent),
-    radial-gradient(ellipse at 50% 44%,#48515c,#1f2631 58%,#10141b 92%);
+  background:
+    radial-gradient(ellipse 34% 6% at 50% 89%,rgba(6,4,2,.92),transparent),
+    radial-gradient(ellipse 55% 16% at 50% 90%,rgba(148,104,48,.32),transparent),
+    radial-gradient(ellipse at 50% 42%,#3a2c1d,#1d150e 58%,#0d0907 92%);
 }
 .creature-view canvas {width:100%;height:calc(100% - 40px);display:block;cursor:grab;touch-action:none}
 .creature-view canvas:active {cursor:grabbing}
 .creature-tools {position:absolute;bottom:10px;left:0;right:0;justify-content:center}
 .creature-status {position:absolute;inset:0}
-.creature-source,.creature-id {font-size:12px;color:#abb6c3;text-align:center}
+.creature-source,.creature-id {font-size:12px;color:#b8a88e;text-align:center}
 .creature-source:not(:empty) {padding-top:10px}
-.creature-id {padding:4px 12px 13px;color:#d0b68a}
+.creature-id {padding:4px 12px 13px;color:#d6b67c}
+
 @media(max-width:920px) {
   .field-guide {grid-template-columns:1fr;gap:12px}
   .creature-view {height:330px}

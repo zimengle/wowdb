@@ -29,13 +29,67 @@ const DB_TABS = [
   ['t05', 'T0.5 套装攻略', null],
   ['dungeons', '副本 / 团本', 'dungeons'],
   ['raids', '团本攻略', null],
+  ['raid-prices', '金团价格', null],
   ['supplies', '团本物资', null],
   ['factions', '声望阵营', 'factions'],
 ];
 
+const DB_CAT_USAGE_KEY = 'dbCatUsage';
+
+function dbReadCatUsage() {
+  const raw = (typeof stored === 'function') ? stored(DB_CAT_USAGE_KEY, {}) : {};
+  const out = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (!v || typeof v !== 'object') continue;
+      const clicks = Number(v.clicks) > 0 ? Math.floor(Number(v.clicks)) : 0;
+      const lastUsed = Number(v.lastUsed) > 0 ? Math.floor(Number(v.lastUsed)) : 0;
+      if (clicks > 0 || lastUsed > 0) out[k] = { clicks, lastUsed };
+    }
+  }
+  return out;
+}
+
+let dbCatUsage = dbReadCatUsage();
+
+function dbRecordCatClick(tab) {
+  if (!tab || tab === 'overview') return;
+  if (!DB_TABS.some(([k]) => k === tab)) return;
+  let maxTs = 0;
+  for (const v of Object.values(dbCatUsage)) {
+    if (v.lastUsed > maxTs) maxTs = v.lastUsed;
+  }
+  const prev = dbCatUsage[tab] || { clicks: 0, lastUsed: 0 };
+  dbCatUsage[tab] = {
+    clicks: prev.clicks + 1,
+    lastUsed: Math.max(Date.now(), maxTs + 1),
+  };
+  if (typeof writeLocal === 'function') writeLocal(DB_CAT_USAGE_KEY, dbCatUsage);
+}
+
+function dbSortByUsage(list, keyFn) {
+  return list
+    .map((item, idx) => ({ item, idx, key: keyFn(item) }))
+    .sort((a, b) => {
+      const ua = dbCatUsage[a.key] || { clicks: 0, lastUsed: 0 };
+      const ub = dbCatUsage[b.key] || { clicks: 0, lastUsed: 0 };
+      if (ub.clicks !== ua.clicks) return ub.clicks - ua.clicks;
+      if (ub.lastUsed !== ua.lastUsed) return ub.lastUsed - ua.lastUsed;
+      return a.idx - b.idx;
+    })
+    .map(x => x.item);
+}
+
+function dbCatUsageTitle(tab) {
+  const u = dbCatUsage[tab];
+  if (!u || !u.clicks) return '';
+  const ts = u.lastUsed ? new Date(u.lastUsed).toLocaleString('zh-CN', { hour12: false }) : '';
+  return ` title="${esc(`点击 ${u.clicks} 次${ts ? ' · 最近使用 ' + ts : ''}`)}"`;
+}
+
 const DB_DUNGEON_KEYS = ['dkind', 'dclass', 'dspec', 'dtop'];
 const DB_FILTER_KEYS = [
-  'raid', 'boss',
+  'raid', 'boss', 'rp',
   'qual', 'cls', 'sub', 'slot', 'bind', 'stat', 'minLv', 'maxLv', 'src', 'onAh',
   'fac', 'zone', 'chain', 'chainRoot', 'dng', 'rew', 'rep', 'repeat',
   'rank', 'friendly', 'role', 'skind', 'prof', 'classTag', 'setCat', 'side', 'allFac', ...DB_DUNGEON_KEYS,
@@ -155,6 +209,7 @@ function dbRankBadge(rank, rankName) {
 }
 
 function dbParentTabForView(v) {
+  if (v === 'item' && dbTab === 'raid-prices') return dbTab;
   return ({ item: 'items', quest: 'quests', npc: 'npcs', object: 'objects', spell: 'spells', set: 'sets', dungeon: 'dungeons', faction: 'factions' })[v] || 'overview';
 }
 
@@ -172,7 +227,7 @@ function openDbEntity(type, id, push = true) {
   }
   if (page !== 'db') {
     page = 'db';
-    $('nav').querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === 'db'));
+    if (typeof syncNavActive === 'function') syncNavActive('db');
     $('title').textContent = pages.db;
     $('highlights').hidden = true;
     $('board').hidden = true;
@@ -182,6 +237,7 @@ function openDbEntity(type, id, push = true) {
     $('leveling').hidden = true;
     if ($('gear')) $('gear').hidden = true;
     if ($('talents')) $('talents').hidden = true;
+    if ($('keybinds')) $('keybinds').hidden = true;
     if ($('char')) $('char').hidden = true;
     if (typeof ghDispose3D === 'function') ghDispose3D();
     if (typeof chDispose3D === 'function') chDispose3D();
@@ -190,6 +246,7 @@ function openDbEntity(type, id, push = true) {
   dbView = type;
   dbId = String(id);
   dbDngSub = 'loot';
+  if (push) dbRecordCatClick(dbParentTabForView(type));
   if (push) syncHash('push');
   renderDb();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -198,6 +255,7 @@ function openDbEntity(type, id, push = true) {
 function switchDbTab(tab, opts = {}) {
   if (window.hideWowTooltip) hideWowTooltip();
   dbTab = tab || 'overview';
+  if (opts.track !== false) dbRecordCatClick(dbTab);
   dbView = '';
   dbId = '';
   dbPg = 1;
@@ -212,15 +270,17 @@ function switchDbTab(tab, opts = {}) {
 function renderDbShell() {
   const counts = dbOverview?.counts || {};
   const activeTab = dbView ? dbParentTabForView(dbView) : dbTab;
+  const prices = activeTab === 'raid-prices';
+  const orderedTabs = [DB_TABS[0], ...dbSortByUsage(DB_TABS.slice(1), t => t[0])];
   return `<div class="box db-top">
     <div class="db-search-row">
-      <label class="search db-omni">${icon('search')}<input id="dbOmniInput" type="search" value="${esc(dbQuery)}" placeholder="搜索全库：物品、装备、任务、任务链、NPC、副本、套装、法术或 ID（支持空格多词，如 雷霆 剑）" autocomplete="off"></label>
-      <button id="dbOmniGo" class="gold">搜索全库</button>
+      <label class="search db-omni">${icon('search')}<input id="dbOmniInput" type="search" value="${esc(dbQuery)}" placeholder="${prices ? '搜索装备、信物、部位、副本、首领或物品 ID' : '搜索全库：物品、装备、任务、任务链、NPC、副本、套装、法术或 ID（支持空格多词，如 雷霆 剑）'}" autocomplete="off"></label>
+      <button id="dbOmniGo" class="gold">${prices ? '查金团价' : '搜索全库'}</button>
       <button id="dbOmniReset" class="plain" ${dbQuery || Object.keys(dbFilters).length ? '' : 'hidden'}>清空</button>
     </div>
-    <div class="db-tabs">${DB_TABS.map(([k, lbl, ck]) => {
+    <div class="db-tabs">${orderedTabs.map(([k, lbl, ck]) => {
       const cnt = ck && counts[ck] != null ? `<small>${count(counts[ck])}</small>` : (k === 't05' ? '<small>9职业</small>' : '');
-      return `<button class="db-tab ${activeTab === k ? 'active' : ''}" data-db-tab="${k}">${lbl}${cnt}</button>`;
+      return `<button class="db-tab ${activeTab === k ? 'active' : ''}" data-db-tab="${k}"${dbCatUsageTitle(k)}>${lbl}${cnt}</button>`;
     }).join('')}</div>
   </div><div id="dbBody"></div>`;
 }
@@ -381,6 +441,10 @@ async function loadDbContent(keepDungeon = false) {
     await loadRaidGuide(tok, body);
     return;
   }
+  if (dbTab === 'raid-prices') {
+    renderRaidPrices(body);
+    return;
+  }
   if (dbTab === 'supplies') {
     await loadRaidSupplies(tok, body);
     return;
@@ -441,32 +505,34 @@ function renderDbOverview(ov) {
     ['dungeons', '副本与团本', c.dungeons, 'Boss 掉落 + 副本任务'],
     ['factions', '声望与阵营', c.factions, '阶段奖励 + 军需官'],
   ];
-  $('dbBody').innerHTML = `
-    <div class="box" style="padding:14px 18px;margin-bottom:18px">
-      <div class="db-presets"><small style="color:var(--gold);font-weight:600;margin-right:4px">快捷入口</small>
-      <button class="db-preset db-preset-gold" data-db-tab="t05">全职业 T0.5 套装攻略</button>
-      ${presets.map(([lbl, tab, flt], idx) => `<button class="db-preset" data-db-preset="${idx}">${esc(lbl)}</button>`).join('')}
-      </div>
-    </div>
-    <div class="db-kpis">${kpis.map(([tab, lbl, val, sub]) => `
-      <button class="db-kpi" data-db-tab="${tab}"><small>${lbl}</small><strong>${count(val || 0)}</strong><span>${sub}</span></button>`).join('')}</div>
-
-    <div class="db-sec-head"><h3>经典长任务链精选</h3><button class="plain" data-db-preset="3">查看全部任务链 ${icon('go')}</button></div>
+  const sortedPresets = dbSortByUsage([
+    { kind: 'tab', tab: 't05', lbl: '全职业 T0.5 套装攻略', gold: true },
+    ...presets.map(([lbl, tab, flt], idx) => ({ kind: 'preset', tab, lbl, idx })),
+  ], x => x.tab);
+  const sortedKpis = dbSortByUsage(kpis, k => k[0]);
+  const overviewSections = dbSortByUsage([
+    {
+      tab: 'quests',
+      html: `<div class="db-sec-head"><h3>经典长任务链精选</h3><button class="plain" data-db-preset="3">查看全部任务链 ${icon('go')}</button></div>
     <div class="db-grid">${(f.chains || []).map(ch => `
       <button class="db-card" data-db-open="quest:${ch.id}">
         <div class="db-card-top"><span class="db-card-title">${esc(ch.name)}</span>${badge(ch.chainLen + ' 步链', '#edbb70')}</div>
         <div class="db-card-sub">${dbFacBadge(ch.faction)}<span>${esc(ch.zone || '未知区域')}</span><span>等级 ${ch.lv || '—'}</span><span>#${ch.id}</span></div>
-      </button>`).join('')}</div>
-
-    <div class="db-sec-head"><h3>副本与团队副本（含无限服新增）</h3><button class="plain" data-db-tab="dungeons">全部 ${count(c.dungeons || 0)} 个副本 ${icon('go')}</button></div>
+      </button>`).join('')}</div>`,
+    },
+    {
+      tab: 'dungeons',
+      html: `<div class="db-sec-head"><h3>副本与团队副本（含无限服新增）</h3><button class="plain" data-db-tab="dungeons">全部 ${count(c.dungeons || 0)} 个副本 ${icon('go')}</button></div>
     <div class="db-grid">${(f.dungeons || []).map(d => `
       <button class="db-card" data-db-open="dungeon:${esc(d.id)}">
         <div class="db-card-top"><span class="db-card-title">${esc(d.name)}</span>
           ${d.isRaid ? badge('团本', '#c985ff') : ''}${d.isNew ? badge('无限服新增', '#52d9af') : ''}</div>
         <div class="db-card-sub"><span>Lv ${d.levelMin}–${d.levelMax}</span><span>${esc(d.zone)}</span><span>${d.bossCount} 首领 · ${d.dropCount} 掉落</span></div>
-      </button>`).join('')}</div>
-
-    <div class="db-sec-head"><h3>传说与高装等史诗装备</h3><button class="plain" data-db-preset="0">浏览全部史诗装备 ${icon('go')}</button></div>
+      </button>`).join('')}</div>`,
+    },
+    {
+      tab: 'gear',
+      html: `<div class="db-sec-head"><h3>传说与高装等史诗装备</h3><button class="plain" data-db-preset="0">浏览全部史诗装备 ${icon('go')}</button></div>
     <div class="db-grid">${(f.gear || []).map(it => {
       const brief = dbItemCombatBrief(it, 3);
       return `<button class="db-card" data-db-open="item:${it.id}">
@@ -476,14 +542,29 @@ function renderDbOverview(ov) {
         ${it.gearSrc ? `<small class="muted">${esc(it.gearSrc.replace(/\|/g, ' · '))}</small>` : ''}
         ${dbExchangeCost(it)}
       </button>`;
-    }).join('')}</div>
-
-    <div class="db-sec-head"><h3>海加尔峰 T1 职业套装</h3><button class="plain" data-db-preset="6">查看全部套装 ${icon('go')}</button></div>
+    }).join('')}</div>`,
+    },
+    {
+      tab: 'sets',
+      html: `<div class="db-sec-head"><h3>海加尔峰 T1 职业套装</h3><button class="plain" data-db-preset="6">查看全部套装 ${icon('go')}</button></div>
     <div class="db-grid">${(f.sets || []).map(st => `
       <button class="db-card" data-db-open="set:${st.id}">
         <div class="db-card-top"><span class="db-card-title q4">${esc(st.name)}</span>${badge(st.armor || '套装', '#c985ff')}</div>
         <div class="db-card-sub"><span>${esc(st.spec || '')}</span><span>${esc(st.sourceNote || '')}</span></div>
-      </button>`).join('')}</div>`;
+      </button>`).join('')}</div>`,
+    },
+  ], s => s.tab);
+  $('dbBody').innerHTML = `
+    <div class="box" style="padding:14px 18px;margin-bottom:18px">
+      <div class="db-presets"><small style="color:var(--gold);font-weight:600;margin-right:4px">快捷入口</small>
+      ${sortedPresets.map(p => p.kind === 'tab'
+        ? `<button class="db-preset db-preset-gold" data-db-tab="${p.tab}"${dbCatUsageTitle(p.tab)}>${esc(p.lbl)}</button>`
+        : `<button class="db-preset" data-db-preset="${p.idx}"${dbCatUsageTitle(p.tab)}>${esc(p.lbl)}</button>`).join('')}
+      </div>
+    </div>
+    <div class="db-kpis">${sortedKpis.map(([tab, lbl, val, sub]) => `
+      <button class="db-kpi" data-db-tab="${tab}"${dbCatUsageTitle(tab)}><small>${lbl}</small><strong>${count(val || 0)}</strong><span>${sub}</span></button>`).join('')}</div>
+    ${overviewSections.map(s => s.html).join('')}`;
 
   $('dbBody').querySelectorAll('[data-db-preset]').forEach(btn => {
     btn.onclick = () => {
@@ -529,7 +610,7 @@ function renderDbOmniResults(res) {
       <small>${esc(r.grpLabel)}${r.desc ? ' · ' + esc(r.desc.slice(0, 48)) : ''}</small></div></div>
       <div class="db-srow-r">${dbFacBadge(r.side)}</div></button>`],
   ];
-  const cards = specs.filter(([k]) => (g[k] || []).length > 0).map(([k, tab, title, rowFn]) => `
+  const cards = dbSortByUsage(specs.filter(([k]) => (g[k] || []).length > 0), s => s[1]).map(([k, tab, title, rowFn]) => `
     <section class="box db-sgroup">
       <div class="db-sgroup-head"><h3>${title}（${g[k].length}${g[k].length >= 10 ? '+' : ''}）</h3>
         <button class="plain" data-db-more="${tab}">深入筛选 ${icon('go')}</button></div>
@@ -827,7 +908,7 @@ function renderDbDetail(res) {
   else if (t === 'faction') content = renderFactionDetail(res);
 
   $('dbBody').innerHTML = `<div class="db-crumb">
-    <button data-db-tab="${backTab}">${icon('back')}返回${backLabel}</button>
+    <button data-db-tab="${backTab}" data-db-notrack="1">${icon('back')}返回${backLabel}</button>
     <span class="muted">浏览器后退按钮可逐级返回上一个查看条目</span>
   </div>${content}`;
 
@@ -1004,6 +1085,7 @@ function renderItemDetail(d) {
     <section class="box db-pane">
       <div class="db-hero">${dbIcon(it)}<div style="min-width:0;flex:1">
         <h2 class="q${it.quality}">${esc(it.name)}</h2>
+        ${raidPriceHint(it.id)}
         <div class="sub">
           <span>#${it.id}</span>
           ${it.nameEn ? `<span>${esc(it.nameEn)}</span>` : ''}
@@ -1018,6 +1100,7 @@ function renderItemDetail(d) {
       ${left.join('') || `<div class="db-section">${empty('暂未收录更多掉落或配方关联')}</div>`}
     </section>
     <aside class="box db-pane">
+      ${raidPriceDetail(it.id, d.dungeonLoot?.some(x => x.isRaid) || d.exchangeTokens?.length)}
       <div class="db-section">
         <h3>物品速览</h3>
         ${line('物品等级', it.ilvl || '—')}
@@ -1366,6 +1449,7 @@ function dungeonLootButton(it, exchange = false) {
     ${dbIcon(it, true)}<div class="mid">
       <div class="nm q${it.quality}">${exchange ? '兑换 · ' : ''}${esc(it.name)}</div>
       ${meta.length ? `<small>${esc(meta.join(' · '))}</small>` : ''}
+      ${!exchange ? raidPriceHint(it.id) : ''}
       ${m ? `<small class="dg-reason">${esc(m.reason)}</small>` : ''}
       ${lines.map(line => `<small class="dg-rank">${esc(line)}</small>`).join('')}
     </div></button>`;
@@ -1872,8 +1956,16 @@ document.addEventListener('click', e => {
     return;
   }
   if (el.dataset.dbTab) {
+    const track = !el.dataset.dbNotrack;
+    if (el.dataset.dbTab === 'raid-prices' && dbTab === 'raid-prices' && dbView) {
+      if (track) dbRecordCatClick('raid-prices');
+      dbView = dbId = '';
+      syncHash('push');
+      renderDb();
+      return;
+    }
     if (el.dataset.dbTab === 'supplies') {
-      switchDbTab('supplies', {filters: {dclass: dbFilters.dclass, dspec: dbFilters.dspec}, q: ''});
+      switchDbTab('supplies', {filters: {dclass: dbFilters.dclass, dspec: dbFilters.dspec}, q: '', track});
       return;
     }
     if (el.dataset.dbTab === 'raids') {
@@ -1881,7 +1973,7 @@ document.addEventListener('click', e => {
       return;
     }
     const keep = el.dataset.dbTab === 'dungeons' && dbView === 'dungeon';
-    switchDbTab(el.dataset.dbTab, keep ? {filters: dbFilters} : {});
+    switchDbTab(el.dataset.dbTab, keep ? {filters: dbFilters, track} : {track});
     return;
   }
   if (el.dataset.dbOpen) {

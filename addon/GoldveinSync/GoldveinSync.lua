@@ -5,7 +5,7 @@
 -- Format: GVCHAR1.<Base64URL(JSON)>.<DJB24_HEX>
 
 local ADDON_NAME = ...
-local VERSION = "1.0.1"
+local VERSION = "1.1.0"
 local GETTIME_WRAP = 4294967.296 -- 2^32 / 1000 seconds (~49.71 days; WoW uint32 ms clock rollover)
 local MAX_CD_SEC = 86400 * 14    -- No Classic / Infinite trade skill cooldown exceeds 14 days
 
@@ -999,6 +999,15 @@ local function createExportFrame()
     btnRefresh:SetText("刷新并全选")
     btnRefresh:SetScript("OnClick", function() f:ShowExport() end)
 
+    local btnKeys = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    btnKeys:SetSize(118, 24)
+    btnKeys:SetPoint("RIGHT", btnRefresh, "LEFT", -8, 0)
+    btnKeys:SetText("导入键位 (/gvk)")
+    btnKeys:SetScript("OnClick", function()
+        f:Hide()
+        if GoldveinSync_OpenKeyImporter then GoldveinSync_OpenKeyImporter() end
+    end)
+
     function f:ShowExport()
         local code, p = buildExportPayload()
         local nowTs = nowEpoch()
@@ -1060,7 +1069,7 @@ end
 evFrame:SetScript("OnEvent", function(_, ev, arg1, arg2)
     if ev == "PLAYER_LOGIN" then
         ensureDB()
-        say("已加载 v" .. VERSION .. "。输入 |cffffd700/gv|r 一键导出角色全量数据（打开过银行/邮箱/拍卖行/专业窗口会自动缓存对应数据）。")
+        say("已加载 v" .. VERSION .. "。输入 |cffffd700/gv|r 导出角色数据，输入 |cffffd700/gvk|r 一键导入金脉动作条与快捷按键。")
     elseif ev == "BANKFRAME_OPENED" or ev == "PLAYERBANKSLOTS_CHANGED" then
         pcall(cacheBank)
     elseif ev == "MAIL_SHOW" or ev == "MAIL_INBOX_UPDATE" then
@@ -1079,11 +1088,658 @@ evFrame:SetScript("OnEvent", function(_, ev, arg1, arg2)
     end
 end)
 
+-- ---------- GVKEY1 Keybind & Action Bar Importer (v1.1.0) ----------
+local B64_REV = {}
+for i = 1, #B64 do
+    B64_REV[B64:byte(i)] = i - 1
+end
+B64_REV[string.byte("+")] = 62
+B64_REV[string.byte("/")] = 63
+
+local function base64urlDecode(s)
+    local out = {}
+    local vals = {}
+    for i = 1, #s do
+        local v = B64_REV[s:byte(i)]
+        if v then vals[#vals + 1] = v end
+    end
+    local n = #vals
+    local i = 1
+    while i <= n do
+        local a = vals[i] or 0
+        local b = vals[i + 1]
+        local c = vals[i + 2]
+        local d = vals[i + 3]
+        if not b then break end
+        local num = a * 262144 + b * 4096 + (c or 0) * 64 + (d or 0)
+        local b1 = math.floor(num / 65536) % 256
+        local b2 = math.floor(num / 256) % 256
+        local b3 = num % 256
+        if not c then
+            out[#out + 1] = string.char(b1)
+        elseif not d then
+            out[#out + 1] = string.char(b1, b2)
+        else
+            out[#out + 1] = string.char(b1, b2, b3)
+        end
+        i = i + 4
+    end
+    return table.concat(out)
+end
+
+local function utf8FromCodepoint(cp)
+    if cp < 128 then
+        return string.char(cp)
+    elseif cp < 2048 then
+        return string.char(192 + math.floor(cp / 64), 128 + (cp % 64))
+    else
+        return string.char(224 + math.floor(cp / 4096), 128 + (math.floor(cp / 64) % 64), 128 + (cp % 64))
+    end
+end
+
+local function jsonDecode(str)
+    local pos = 1
+    local len = #str
+    local function skipWS()
+        while pos <= len do
+            local b = str:byte(pos)
+            if b == 32 or b == 9 or b == 10 or b == 13 then pos = pos + 1 else break end
+        end
+    end
+    local parseVal
+    local function parseStr()
+        pos = pos + 1 -- skip "
+        local parts = {}
+        while pos <= len do
+            local ch = str:sub(pos, pos)
+            if ch == '"' then
+                pos = pos + 1
+                return table.concat(parts)
+            elseif ch == "\\" then
+                pos = pos + 1
+                local e = str:sub(pos, pos)
+                pos = pos + 1
+                if e == '"' or e == "\\" or e == "/" then parts[#parts + 1] = e
+                elseif e == "n" then parts[#parts + 1] = "\n"
+                elseif e == "r" then parts[#parts + 1] = "\r"
+                elseif e == "t" then parts[#parts + 1] = "\t"
+                elseif e == "b" then parts[#parts + 1] = "\b"
+                elseif e == "f" then parts[#parts + 1] = "\f"
+                elseif e == "u" then
+                    local hex = str:sub(pos, pos + 3)
+                    pos = pos + 4
+                    local cp = tonumber(hex, 16)
+                    if cp then parts[#parts + 1] = utf8FromCodepoint(cp) end
+                end
+            else
+                local nextEsc = str:find('[\\"]', pos)
+                if not nextEsc then error("未闭合的 JSON 字符串") end
+                parts[#parts + 1] = str:sub(pos, nextEsc - 1)
+                pos = nextEsc
+            end
+        end
+        error("未闭合的 JSON 字符串")
+    end
+    local function parseNum()
+        local s, e = str:find("%-?%d+%.?%d*", pos)
+        if s ~= pos then error("无效数字 @" .. pos) end
+        local numStr = str:sub(s, e)
+        pos = e + 1
+        local es, ee = str:find("[eE][%+%-]?%d+", pos)
+        if es == pos then
+            numStr = numStr .. str:sub(es, ee)
+            pos = ee + 1
+        end
+        return tonumber(numStr)
+    end
+    local function parseArr()
+        pos = pos + 1
+        local arr = {}
+        skipWS()
+        if str:sub(pos, pos) == "]" then pos = pos + 1; return arr end
+        while pos <= len do
+            arr[#arr + 1] = parseVal()
+            skipWS()
+            local c = str:sub(pos, pos)
+            if c == "]" then pos = pos + 1; return arr
+            elseif c == "," then pos = pos + 1
+            else error("数组格式错误 @" .. pos) end
+        end
+        error("未闭合数组")
+    end
+    local function parseObj()
+        pos = pos + 1
+        local obj = {}
+        skipWS()
+        if str:sub(pos, pos) == "}" then pos = pos + 1; return obj end
+        while pos <= len do
+            skipWS()
+            if str:sub(pos, pos) ~= '"' then error("对象键必须为字符串 @" .. pos) end
+            local k = parseStr()
+            skipWS()
+            if str:sub(pos, pos) ~= ":" then error("缺少冒号 @" .. pos) end
+            pos = pos + 1
+            obj[k] = parseVal()
+            skipWS()
+            local c = str:sub(pos, pos)
+            if c == "}" then pos = pos + 1; return obj
+            elseif c == "," then pos = pos + 1
+            else error("对象格式错误 @" .. pos) end
+        end
+        error("未闭合对象")
+    end
+    parseVal = function()
+        skipWS()
+        local c = str:sub(pos, pos)
+        if c == '"' then return parseStr()
+        elseif c == "[" then return parseArr()
+        elseif c == "{" then return parseObj()
+        elseif c == "t" and str:sub(pos, pos + 3) == "true" then pos = pos + 4; return true
+        elseif c == "f" and str:sub(pos, pos + 4) == "false" then pos = pos + 5; return false
+        elseif c == "n" and str:sub(pos, pos + 3) == "null" then pos = pos + 4; return nil
+        else return parseNum() end
+    end
+    return parseVal()
+end
+
+local function decodeGVKEY1(raw)
+    local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local p1, p2, p3 = s:match("^(GVKEY1)%.([A-Za-z0-9_%-%+/=]+)%.([0-9a-fA-F]+)$")
+    if not p1 then return nil, "格式无效：需粘贴完整的 GVKEY1... 字符串" end
+    local body = p1 .. "." .. p2
+    if djb24(body) ~= p3:lower() then
+        return nil, "校验失败：导入串不完整或被截断，请重新复制"
+    end
+    local ok, data = pcall(jsonDecode, base64urlDecode(p2))
+    if not ok or type(data) ~= "table" or tonumber(data.v) ~= 1 then
+        return nil, "解析失败：导入串内容已损坏"
+    end
+    return data, nil
+end
+
+local BAR_CMD_PREFIX = { [1] = "ACTIONBUTTON", [2] = "MULTIACTIONBAR1BUTTON", [3] = "MULTIACTIONBAR2BUTTON" }
+local BAR_SLOT_BASE  = { [1] = 0, [2] = 60, [3] = 48 }
+
+local function resolveRealActionSlot(bar, slot)
+    if bar == 1 then
+        local btn = _G["ActionButton" .. slot]
+        if btn then
+            if type(btn.CalculateAction) == "function" then
+                local ok, a = pcall(btn.CalculateAction, btn)
+                if ok and type(a) == "number" and a > 0 then return a end
+            end
+            if type(btn.action) == "number" and btn.action > 0 then
+                return btn.action
+            end
+        end
+        return slot
+    end
+    local base = BAR_SLOT_BASE[bar]
+    return base and (base + slot) or slot
+end
+
+local function buildSpellBookNameMap()
+    local map = {} -- [spellName] = { idx = slotIdx, bank = ... } (highest rank wins since spellbook is ordered ascending)
+    if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemName then
+        local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+        local okN, numLines = pcall(C_SpellBook.GetNumSpellBookSkillLines)
+        for line = 1, (okN and snum(numLines) or 0) do
+            local okL, info = pcall(C_SpellBook.GetSpellBookSkillLineInfo, line)
+            if okL and type(info) == "table" then
+                local off = snum(info.itemIndexOffset)
+                local cnt = snum(info.numSpellBookItems)
+                for idx = off + 1, off + cnt do
+                    local okI, nm = pcall(C_SpellBook.GetSpellBookItemName, idx, bank)
+                    if okI and type(nm) == "string" and nm ~= "" then
+                        local isPassive = false
+                        if C_SpellBook.IsSpellBookItemPassive then
+                            local okP, p = pcall(C_SpellBook.IsSpellBookItemPassive, idx, bank)
+                            if okP and p then isPassive = true end
+                        end
+                        if not isPassive then
+                            map[nm] = { idx = idx, bank = bank, modern = true }
+                        end
+                    end
+                end
+            end
+        end
+    elseif GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemName then
+        local okT, nTabs = pcall(GetNumSpellTabs)
+        for t = 1, (okT and snum(nTabs) or 0) do
+            local okI, _, _, off, cnt = pcall(GetSpellTabInfo, t)
+            if okI then
+                for idx = snum(off) + 1, snum(off) + snum(cnt) do
+                    local okN, nm = pcall(GetSpellBookItemName, idx, "spell")
+                    if okN and type(nm) == "string" and nm ~= "" then
+                        local passive = IsPassiveSpell and IsPassiveSpell(idx, "spell")
+                        if not passive then
+                            map[nm] = { idx = idx, modern = false }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return map
+end
+
+local function pickupBestSpell(spellID, spellName, bookMap)
+    if ClearCursor then pcall(ClearCursor) end
+    -- 1. Prefer highest learned rank in player's SpellBook by exact spell name
+    if spellName and spellName ~= "" and bookMap and bookMap[spellName] then
+        local entry = bookMap[spellName]
+        if entry.modern and C_SpellBook and C_SpellBook.PickupSpellBookItem then
+            pcall(C_SpellBook.PickupSpellBookItem, entry.idx, entry.bank)
+            if GetCursorInfo and GetCursorInfo() then return true end
+        elseif PickupSpellBookItem then
+            pcall(PickupSpellBookItem, entry.idx, "spell")
+            if GetCursorInfo and GetCursorInfo() then return true end
+        end
+    end
+    -- 2. Fallback to PickupSpell by spellID (works for known rank / exact ID)
+    if spellID and spellID > 0 then
+        if C_Spell and C_Spell.PickupSpell then
+            pcall(C_Spell.PickupSpell, spellID)
+            if GetCursorInfo and GetCursorInfo() then return true end
+        elseif PickupSpell then
+            pcall(PickupSpell, spellID)
+            if GetCursorInfo and GetCursorInfo() then return true end
+        end
+    end
+    -- 3. Fallback to PickupSpell by spellName string (retail/1.60.1 convenience)
+    if spellName and spellName ~= "" then
+        if C_Spell and C_Spell.PickupSpell then
+            pcall(C_Spell.PickupSpell, spellName)
+            if GetCursorInfo and GetCursorInfo() then return true end
+        elseif PickupSpell then
+            pcall(PickupSpell, spellName)
+            if GetCursorInfo and GetCursorInfo() then return true end
+        end
+    end
+    return false
+end
+
+local function createOrUpdateCharMacro(name, body)
+    if not (CreateMacro and GetMacroIndexByName) then return nil end
+    local idx = GetMacroIndexByName(name)
+    if idx and idx > 0 and EditMacro then
+        local ok = pcall(EditMacro, idx, name, "INV_Misc_QuestionMark", body)
+        if ok then return idx end
+    else
+        local ok, newIdx = pcall(CreateMacro, name, "INV_Misc_QuestionMark", body, true)
+        if ok and type(newIdx) == "number" and newIdx > 0 then return newIdx end
+        -- Fallback to lookup by name
+        local after = GetMacroIndexByName(name)
+        if after and after > 0 then return after end
+    end
+    return nil
+end
+
+local function backupCurrentBindings(incomingBindings)
+    local c = ensureDB()
+    local bak = {
+        at = nowEpoch(),
+        set = GetCurrentBindingSet and snum(GetCurrentBindingSet(), 2) or 2,
+        cmdKeys = {},  -- [cmd] = { key1, key2 }
+        keyCmds = {},  -- [key] = oldCmd
+    }
+    for b = 1, 3 do
+        local pref = BAR_CMD_PREFIX[b]
+        for s = 1, 12 do
+            local cmd = pref .. s
+            local k1, k2 = GetBindingKey(cmd)
+            if k1 or k2 then
+                bak.cmdKeys[cmd] = { k1, k2 }
+            end
+        end
+    end
+    for _, pair in ipairs(incomingBindings or {}) do
+        local key = pair[2]
+        if type(key) == "string" and key ~= "" and GetBindingAction then
+            local oldCmd = GetBindingAction(key)
+            if type(oldCmd) == "string" and oldCmd ~= "" then
+                bak.keyCmds[key] = oldCmd
+            end
+        end
+    end
+    c.keyBackup = bak
+end
+
+local function restoreLastBackup()
+    if InCombatLockdown and InCombatLockdown() then
+        say("|cffff6666战斗中无法还原按键，请脱战后输入 /gvk undo。|r")
+        return false
+    end
+    local c = ensureDB()
+    local bak = c.keyBackup
+    if type(bak) ~= "table" then
+        say("没有找到该角色的上次键位备份。")
+        return false
+    end
+    -- Clear current bar 1..3 bindings
+    for b = 1, 3 do
+        local pref = BAR_CMD_PREFIX[b]
+        for s = 1, 12 do
+            local cmd = pref .. s
+            local k1, k2 = GetBindingKey(cmd)
+            if k1 then SetBinding(k1) end
+            if k2 then SetBinding(k2) end
+        end
+    end
+    -- Restore overwritten keys
+    for key, oldCmd in pairs(bak.keyCmds or {}) do
+        if type(key) == "string" and key ~= "" and type(oldCmd) == "string" and oldCmd ~= "" then
+            SetBinding(key, oldCmd)
+        end
+    end
+    -- Restore bar command keys
+    for cmd, keys in pairs(bak.cmdKeys or {}) do
+        if type(keys) == "table" then
+            for _, k in ipairs(keys) do
+                if type(k) == "string" and k ~= "" then
+                    SetBinding(k, cmd)
+                end
+            end
+        end
+    end
+    if SaveBindings then
+        pcall(SaveBindings, bak.set == 1 and 1 or 2)
+    end
+    say("|cff52d9af已还原导入前的快捷按键设置！|r")
+    return true
+end
+
+local function applyGVKEY1(data, opts)
+    if InCombatLockdown and InCombatLockdown() then
+        return false, "战斗中无法修改键位或动作条，请脱战后再导入！"
+    end
+    opts = opts or {}
+    local doKeys   = opts.keys ~= false
+    local doBars   = opts.bars ~= false
+    local doMacros = opts.macros == true
+    local saveSet  = opts.accountWide and 1 or 2
+
+    local boundCnt, placedCnt, macroCnt = 0, 0, 0
+    local skipped = {}
+
+    if doKeys and type(data.b) == "table" and SetBinding then
+        backupCurrentBindings(data.b)
+        -- Clear existing keys bound to target commands first
+        for _, pair in ipairs(data.b) do
+            local cmd = pair[1]
+            if type(cmd) == "string" and cmd ~= "" then
+                local k1, k2 = GetBindingKey(cmd)
+                if k1 then SetBinding(k1) end
+                if k2 then SetBinding(k2) end
+            end
+        end
+        for _, pair in ipairs(data.b) do
+            local cmd, key = pair[1], pair[2]
+            if type(cmd) == "string" and cmd ~= "" and type(key) == "string" and key ~= "" then
+                local ok, res = pcall(SetBinding, key, cmd)
+                if ok and res then boundCnt = boundCnt + 1 end
+            end
+        end
+        if SaveBindings then
+            pcall(SaveBindings, saveSet)
+        end
+    end
+
+    if doBars and type(data.a) == "table" and PlaceAction then
+        -- Ensure Bar 2 & Bar 3 are toggled on if Blizzard API is present
+        if SetActionBarToggles then
+            pcall(SetActionBarToggles, true, true, true, true)
+        end
+        local bookMap = buildSpellBookNameMap()
+        local createdMacros = {} -- [1-based macroIdx] = realMacroIndex
+        if doMacros and type(data.m) == "table" then
+            for mi, mdef in ipairs(data.m) do
+                if type(mdef) == "table" and type(mdef[1]) == "string" and type(mdef[2]) == "string" then
+                    local realIdx = createOrUpdateCharMacro(mdef[1], mdef[2])
+                    if realIdx then
+                        createdMacros[mi] = realIdx
+                        macroCnt = macroCnt + 1
+                    end
+                end
+            end
+        end
+
+        for _, entry in ipairs(data.a) do
+            if type(entry) == "table" then
+                local bar = snum(entry[1], 1)
+                local slot = snum(entry[2], 1)
+                local spid = snum(entry[3], 0)
+                local nm = sstr(entry[4])
+                local midx = snum(entry[5], 0)
+                local realSlot = resolveRealActionSlot(bar, slot)
+                local placed = false
+
+                if doMacros and midx > 0 and createdMacros[midx] and PickupMacro then
+                    if ClearCursor then pcall(ClearCursor) end
+                    pcall(PickupMacro, createdMacros[midx])
+                    if GetCursorInfo and GetCursorInfo() then
+                        pcall(PlaceAction, realSlot)
+                        if ClearCursor then pcall(ClearCursor) end
+                        placed = true
+                        placedCnt = placedCnt + 1
+                    end
+                end
+                if not placed and (spid > 0 or nm ~= "") then
+                    if pickupBestSpell(spid, nm, bookMap) then
+                        pcall(PlaceAction, realSlot)
+                        if ClearCursor then pcall(ClearCursor) end
+                        placed = true
+                        placedCnt = placedCnt + 1
+                    elseif nm ~= "" then
+                        skipped[#skipped + 1] = nm
+                    end
+                end
+            end
+        end
+    end
+
+    local parts = {}
+    if doKeys then parts[#parts + 1] = string.format("绑定 %d 个快捷键（%s）", boundCnt, saveSet == 1 and "账号通用" or "角色专属") end
+    if doBars then parts[#parts + 1] = string.format("摆放 %d 个动作条格", placedCnt) end
+    if doMacros and macroCnt > 0 then parts[#parts + 1] = string.format("创建/更新 %d 个实用宏", macroCnt) end
+    local msg = string.format("|cff52d9af导入完成（%s）：|r%s。", sstr(data.n), table.concat(parts, "，"))
+    say(msg)
+    if #skipped > 0 then
+        local preview = {}
+        for i = 1, math.min(8, #skipped) do preview[#preview + 1] = skipped[i] end
+        local tail = #skipped > 8 and (" 等 " .. #skipped .. " 个") or ""
+        say("|cff9daec0未学或天赋未点已跳过：|r" .. table.concat(preview, "、") .. tail)
+    end
+    if doKeys then
+        say("|cff9daec0提示：导入前已自动备份原键位，随时输入 |cffffd700/gvk undo|r 可一键还原。|r")
+    end
+    return true, msg
+end
+
+-- ---------- Keybind Importer Dialog UI (/gvk) ----------
+local keyImportFrame = nil
+
+local function makeCheck(parent, label, checked, x, y)
+    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    cb:SetSize(24, 24)
+    cb:SetPoint("TOPLEFT", x, y)
+    cb:SetChecked(checked)
+    local txt = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    txt:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    txt:SetText(label)
+    cb.labelText = txt
+    return cb
+end
+
+local function createKeyImportFrame()
+    if keyImportFrame then return keyImportFrame end
+    local f = CreateFrame("Frame", "GoldveinKeyImportFrame", UIParent, "BackdropTemplate")
+    f:SetSize(560, 440)
+    f:SetPoint("CENTER")
+    f:SetFrameStrata("DIALOG")
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 14,
+        insets = { left = 4, right = 4, top = 4, bottom = 4 },
+    })
+    f:SetBackdropColor(0.06, 0.08, 0.11, 0.96)
+    f:SetBackdropBorderColor(0.82, 0.65, 0.36, 0.95)
+    tinsert(UISpecialFrames, "GoldveinKeyImportFrame")
+
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -14)
+    title:SetText("|cffffcc66金脉 · 动作条与键位一键导入|r  |cff8ea0b8v" .. VERSION .. "|r")
+
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -6, -6)
+
+    local sub = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sub:SetPoint("TOPLEFT", 16, -40)
+    sub:SetPoint("TOPRIGHT", -16, -40)
+    sub:SetJustifyH("LEFT")
+    sub:SetText("从金脉网页「动作条与键位」复制 |cffffd700GVKEY1...|r 字符串并粘贴到下方（脱战使用，自动备份旧键位）")
+
+    local scroll = CreateFrame("ScrollFrame", "GoldveinKeyImportScroll", f, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 16, -66)
+    scroll:SetPoint("TOPRIGHT", -34, -66)
+    scroll:SetHeight(165)
+
+    local bgBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    bgBox:SetPoint("TOPLEFT", scroll, -5, 5)
+    bgBox:SetPoint("BOTTOMRIGHT", scroll, 22, -5)
+    bgBox:SetFrameLevel(f:GetFrameLevel())
+    bgBox:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 10,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    bgBox:SetBackdropColor(0.03, 0.04, 0.06, 0.95)
+    bgBox:SetBackdropBorderColor(0.45, 0.35, 0.2, 0.85)
+
+    local eb = CreateFrame("EditBox", "GoldveinKeyImportEditBox", scroll)
+    eb:SetMultiLine(true)
+    eb:SetFontObject(ChatFontNormal)
+    eb:SetWidth(495)
+    eb:SetAutoFocus(false)
+    eb:SetScript("OnEscapePressed", function() f:Hide() end)
+    scroll:SetScrollChild(eb)
+    f.editBox = eb
+
+    local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    status:SetPoint("TOPLEFT", 16, -242)
+    status:SetPoint("TOPRIGHT", -16, -242)
+    status:SetJustifyH("LEFT")
+    status:SetText("|cff9daec0等待粘贴 GVKEY1 导入串…|r")
+    f.statusText = status
+
+    local cbKeys   = makeCheck(f, "导入快捷按键（动作条 1–3 共 36 键，导入前自动备份）", true, 16, -268)
+    local cbBars   = makeCheck(f, "自动摆放动作条技能（智能匹配最高已学等级，未学自动跳过）", true, 16, -296)
+    local cbMacros = makeCheck(f, "自动创建并摆放该专精配套实用宏（写入角色专用宏）", true, 16, -324)
+    local cbAcct   = makeCheck(f, "写入账号通用按键（不勾选则仅对当前角色生效，推荐不勾选）", false, 16, -352)
+
+    local parsedData = nil
+    local function refreshPreview()
+        local txt = eb:GetText() or ""
+        if txt:match("^%s*$") then
+            parsedData = nil
+            status:SetText("|cff9daec0等待粘贴 GVKEY1 导入串…|r")
+            return
+        end
+        local data, err = decodeGVKEY1(txt)
+        if not data then
+            parsedData = nil
+            status:SetText("|cffff7766" .. tostring(err) .. "|r")
+            return
+        end
+        parsedData = data
+        local _, myCls = UnitClass("player")
+        local warn = (myCls and data.c and myCls ~= data.c)
+            and ("  |cffff9966(注意：当前角色职业与方案不同，仍可仅导入按键)|r") or ""
+        status:SetText(string.format(
+            "|cff52d9af已识别方案：|r|cffffd700%s|r  |  %d 个按键 · %d 个技能格 · %d 个宏%s",
+            sstr(data.n), #(data.b or {}), #(data.a or {}), #(data.m or {}), warn
+        ))
+    end
+    eb:SetScript("OnTextChanged", refreshPreview)
+
+    local btnApply = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    btnApply:SetSize(120, 26)
+    btnApply:SetPoint("BOTTOMRIGHT", -16, 16)
+    btnApply:SetText("立即导入")
+    btnApply:SetScript("OnClick", function()
+        refreshPreview()
+        if not parsedData then
+            say("|cffff7766请先粘贴有效的 GVKEY1 导入串。|r")
+            return
+        end
+        local ok, msg = applyGVKEY1(parsedData, {
+            keys = cbKeys:GetChecked(),
+            bars = cbBars:GetChecked(),
+            macros = cbMacros:GetChecked(),
+            accountWide = cbAcct:GetChecked(),
+        })
+        if ok then
+            status:SetText(msg)
+        else
+            status:SetText("|cffff6666" .. tostring(msg) .. "|r")
+        end
+    end)
+
+    local btnUndo = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    btnUndo:SetSize(122, 26)
+    btnUndo:SetPoint("RIGHT", btnApply, "LEFT", -8, 0)
+    btnUndo:SetText("撤销上次导入")
+    btnUndo:SetScript("OnClick", function()
+        if restoreLastBackup() then
+            status:SetText("|cff52d9af已成功还原上次导入前的快捷按键。|r")
+        end
+    end)
+
+    local btnClear = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    btnClear:SetSize(72, 26)
+    btnClear:SetPoint("BOTTOMLEFT", 16, 16)
+    btnClear:SetText("清空")
+    btnClear:SetScript("OnClick", function()
+        eb:SetText("")
+        eb:SetFocus()
+    end)
+
+    function f:OpenImport()
+        self:Show()
+        eb:SetFocus()
+        eb:HighlightText()
+        refreshPreview()
+    end
+
+    keyImportFrame = f
+    return f
+end
+
+function GoldveinSync_OpenKeyImporter()
+    local f = createKeyImportFrame()
+    f:OpenImport()
+end
+
 -- ---------- Slash Commands ----------
 SLASH_GOLDVEINSYNC1 = "/gv"
 SLASH_GOLDVEINSYNC2 = "/goldvein"
 SlashCmdList["GOLDVEINSYNC"] = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+    if msg == "key" or msg == "keys" or msg == "k" then
+        GoldveinSync_OpenKeyImporter()
+        return
+    end
+    if msg == "undo" or msg == "key undo" then
+        restoreLastBackup()
+        return
+    end
     if msg == "reset" then
         if GoldveinSyncDB and GoldveinSyncDB.chars then
             GoldveinSyncDB.chars[charKey()] = nil
@@ -1092,9 +1748,19 @@ SlashCmdList["GOLDVEINSYNC"] = function(msg)
         return
     end
     if msg == "help" then
-        say("|cffffd700/gv|r 打开导出窗口并自动全选导入串；|cffffd700/gv reset|r 清空当前角色缓存。")
-        say("提示：打开过银行、邮箱、拍卖行、各专业制作窗口后，插件会自动缓存这些数据并随 /gv 一起导出。")
+        say("|cffffd700/gv|r 打开角色数据导出窗口；|cffffd700/gvk|r（或 /gv key）打开动作条与键位一键导入窗口；|cffffd700/gvk undo|r 还原上次导入前的按键；|cffffd700/gv reset|r 清空本地缓存。")
         return
     end
     openExport()
+end
+
+SLASH_GOLDVEINKEY1 = "/gvk"
+SLASH_GOLDVEINKEY2 = "/gvkey"
+SlashCmdList["GOLDVEINKEY"] = function(msg)
+    msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+    if msg == "undo" or msg == "restore" then
+        restoreLastBackup()
+        return
+    end
+    GoldveinSync_OpenKeyImporter()
 end

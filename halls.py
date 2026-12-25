@@ -27,7 +27,7 @@ import market
 from paths import BASE, CLIENT, ROOT
 
 HALLS_CACHE = BASE / 'data' / 'wow_halls.json'
-HALLS_SCHEMA_VER = 6
+HALLS_SCHEMA_VER = 7
 ADDONS = CLIENT / 'Interface' / 'AddOns'
 
 # Exact 17-slot order matching GearInsight_Forever_GearPlan (GIGP1)
@@ -603,6 +603,50 @@ def _parse_spec_gear_data() -> tuple[dict, dict]:
             if isinstance(iid, int) and isinstance(sm, dict):
                 st_map[iid] = {str(k): float(v) for k, v in sm.items() if isinstance(v, (int, float))}
     return weights, st_map
+
+
+def _parse_gi_stat_thr() -> dict:
+    """Parse GearInsight_Forever_StatThr/StatThrData.lua -> WCL top-10 gear stat thresholds per spec."""
+    p = ADDONS / 'GearInsight_Forever_StatThr' / 'StatThrData.lua'
+    if not p.is_file():
+        return {}
+    raw = enc._parse_lua_var(p, 'ns.StatThrData =')
+    if not isinstance(raw, dict):
+        return {}
+    specs_out: dict[str, dict[str, dict]] = {}
+    specs_tbl = raw.get('specs')
+    if isinstance(specs_tbl, dict):
+        for gi_cls, slist in specs_tbl.items():
+            cdef = CLASS_BY_GI.get(gi_cls)
+            if not cdef:
+                continue
+            cls_map: dict[str, dict] = {}
+            for sp in leveling._as_list(slist):
+                if not isinstance(sp, dict) or not sp.get('s'):
+                    continue
+                sid = str(sp['s'])
+                stats = []
+                for m in re.finditer(r'(\w+):([\d.]+):([\d.]+):([\d.]+)', str(sp.get('st') or '')):
+                    stats.append(dict(
+                        k=m.group(1),
+                        avg=float(m.group(2)),
+                        lo=float(m.group(3)),
+                        hi=float(m.group(4)),
+                    ))
+                schools = [x.strip() for x in str(sp.get('sc') or '').split(',') if x.strip()]
+                cls_map[sid] = dict(
+                    n=int(sp.get('n') or 0),
+                    top=int(sp.get('top') or 10),
+                    caster=bool(sp.get('c')),
+                    schools=schools,
+                    stats=stats,
+                )
+            if cls_map:
+                specs_out[cdef['id']] = cls_map
+    return dict(
+        meta={k: raw.get(k) for k in ('from', 'to', 'reports', 'players', 'kind') if k in raw},
+        specs=specs_out,
+    )
 
 
 def _parse_df_bis_extras():
@@ -1324,6 +1368,7 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
     gi_bis, gi_item_src, gi_src_rows = _parse_gi_bis_data()
     gi_ench_spec, gi_ench_dict = _parse_gi_enchants()
     sg_weights, sg_item_st = _parse_spec_gear_data()
+    gi_stat_thr = _parse_gi_stat_thr()
     df = _parse_df_bis_extras()
     sp_icons = _extract_spell_icons_from_casc()
 
@@ -1520,6 +1565,7 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
         enchantsBySpec={c: dict(s) for c, s in gi_ench_spec.items()},
         classEnchants=class_enchants,
         specWeights=sg_weights,
+        statThresholds=gi_stat_thr,
         enchantsDict={str(k): v for k, v in gi_ench_dict.items()},
         uniqueItems=sorted(df['gear_uni']),
         giSrc=gi_src_compact,
