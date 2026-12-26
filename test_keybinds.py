@@ -33,6 +33,59 @@ class TestKeybinds(unittest.TestCase):
                                 self.assertNotIn(sl['key'], keys_seen, f"Duplicate key {sl['key']} in {c['id']}/{sp['id']}/{preset}")
                                 keys_seen.add(sl['key'])
 
+    def test_fury_fixed_bars_and_exports(self):
+        for preset, execute, interrupt, gap_close in (
+            ('mouse', 'E', 'BUTTON4', 'BUTTON5'),
+            ('ergo', 'E', 'R', 'F'),
+            ('classic', 'V', 'R', 'F'),
+        ):
+            with self.subTest(preset=preset):
+                d = keybinds.build_spec_layout('WARRIOR', 'Fury', preset)
+                payload = keybinds.decode_gvkey1(d['gvkey1'])
+                bindings = dict(payload['b'])
+                slots = {s['name']: s for bar in d['bars'] for s in bar['slots']}
+                actions = {(a[0], a[1]): a for a in payload['a']}
+                expected = {'嗜血': '1', '旋风斩': '2', '英勇打击': '3', '顺劈斩': '4',
+                            '斩杀': execute, '拳击': interrupt, '拦截': gap_close, '狂暴姿态': 'Z'}
+                for name, key in expected.items():
+                    sl = slots[name]
+                    self.assertEqual(sl['bar'], 2)
+                    self.assertEqual(sl['actionSlot'], 60 + sl['slot'])
+                    cmd = f"MULTIACTIONBAR1BUTTON{sl['slot']}"
+                    self.assertEqual(bindings[cmd], key)
+                    self.assertEqual(actions[2, sl['slot']][3], name)
+                    self.assertIn(f'bind {key} {cmd}', d['wtfText'].splitlines())
+                    self.assertTrue(any('local p="MULTIACTIONBAR1BUTTON"' in line
+                                        and f'[{sl["slot"]}]="{key}"' in line for line in d['runScripts']))
+                for name in ('战斗姿态', '防御姿态', '压制'):
+                    self.assertEqual(slots[name]['bar'], 3)
+                for pos in ((3, 6), (3, 10), (3, 11)):
+                    self.assertNotIn(pos, actions)  # Keep manually placed items.
+                keys = set(bindings.values())
+                self.assertTrue(keys.isdisjoint({'W', 'A', 'S', 'D', 'SPACE'}))
+                if preset == 'classic':
+                    self.assertTrue(keys.isdisjoint({'Q', 'E'}))
+                for name, stance in [('压制', '战斗姿态'), ('旋风斩', '狂暴姿态'),
+                                     ('拳击', '狂暴姿态'), ('拦截', '战斗姿态')]:
+                    sl = slots[name]
+                    macro_id = actions[sl['bar'], sl['slot']][4]
+                    body = payload['m'][macro_id - 1][1]
+                    self.assertIn(stance, body)
+                    self.assertIn(name, body)
+                    self.assertLessEqual(len(body.encode()), 255)
+
+    def test_fury_custom_keys_override_only_the_selected_layout(self):
+        base = keybinds.build_spec_layout('WARRIOR', 'Fury', 'mouse')
+        slots = [s for bar in base['bars'] for s in bar['slots']]
+        kick = next(s for s in slots if s['name'] == '拳击')
+        kick['key'] = 'M3'
+        custom = keybinds.build_spec_layout('WARRIOR', 'Fury', 'mouse', custom_slots=slots)
+        self.assertIn([kick['cmd'], 'BUTTON3'], keybinds.decode_gvkey1(custom['gvkey1'])['b'])
+        fresh = keybinds.build_spec_layout('WARRIOR', 'Fury', 'mouse')
+        self.assertIn([kick['cmd'], 'BUTTON4'], keybinds.decode_gvkey1(fresh['gvkey1'])['b'])
+        arms = keybinds.build_spec_layout('WARRIOR', 'Arms', 'mouse')
+        self.assertIn('bind BUTTON4 ACTIONBUTTON10', arms['wtfText'])
+
     def test_gvkey1_roundtrip_and_checksum(self):
         d = keybinds.build_spec_layout('WARRIOR', 'Arms', 'ergo')
         code = d['gvkey1']

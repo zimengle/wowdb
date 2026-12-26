@@ -153,6 +153,10 @@ async function renderKeybindsHall() {
     return;
   }
   if (tok !== kbTok) return;
+  if (kbCls === 'WARRIOR' && kbSpec === 'Fury') {
+    const primary = kbFlattenSlots().find(s => s.name === '嗜血');
+    if (primary) kbSelected = { bar: primary.bar, slot: primary.slot };
+  }
   if (!kbFindSlot(kbSelected.bar, kbSelected.slot)) kbSelected = { bar: 1, slot: 1 };
   renderKeybindsBody();
 }
@@ -166,7 +170,8 @@ function kbRenderKeyboard() {
   const mkKey = (token, label, opts = {}) => {
     const full = kbKbdMod + token;
     const hit = byKey.get(full);
-    const isMove = !kbKbdMod && ['W', 'A', 'S', 'D'].includes(token);
+    const isMove = !kbKbdMod && (['W', 'A', 'S', 'D'].includes(token) ||
+      (kbPreset === 'classic' && ['Q', 'E'].includes(token)));
     if (hit) {
       const sel = kbSelected.bar === hit.bar && kbSelected.slot === hit.slot;
       return `<div class="kb-key bound${opts.wide ? ' wide' : ''}${sel ? ' hi' : ''}" style="--rc:${hit.roleColor}" data-kb-kbar="${hit.bar}" data-kb-kslot="${hit.slot}" title="${esc(hit.key)} → ${esc(hit.name)}（${esc(hit.roleLabel)}）">
@@ -252,11 +257,11 @@ function kbRenderImportPanel() {
         <li>确保游戏内已启用 <code>GoldveinSync</code> 插件（点上方按钮一键安装/更新后在游戏内输入 <code>/reload</code>）。</li>
         <li>脱战状态下输入 <code>/gvk</code>（或 <code>/gv key</code>）打开导入窗口。</li>
         <li>按 <code>Ctrl+V</code> 粘贴导入串，可自由勾选「导入快捷按键」「自动摆放技能」「创建配套宏」，点击导入即生效。</li>
-        <li>导入前自动备份旧键位，随时输入 <code>/gvk undo</code> 一键无损还原！</li>
+        <li><code>/gvk undo</code> 只还原上一次导入前的按键绑定，已摆放的技能和宏不会回退。</li>
       </ol>`;
   } else if (kbImpTab === 'run') {
     body = `
-      <div class="kb-strafe-tip" style="margin-bottom:8px">无需安装任何插件：复制下方命令逐条粘贴到魔兽聊天框回车，直接写入当前角色专属按键并保存（<code>SaveBindings(2)</code>）。</div>
+      <div class="kb-strafe-tip" style="margin-bottom:8px">逐条粘贴到魔兽聊天框回车，只保存当前角色的按键绑定。技能和宏需按上图手动摆放。</div>
       <div class="kb-run-list">
         ${(d.runScripts || []).map((sc, i) => `
           <div class="kb-run-item">
@@ -291,12 +296,37 @@ function kbRenderImportPanel() {
   </div>`;
 }
 
+function kbFuryGuide(slots) {
+  const byName = new Map(slots.map(s => [s.name, s]));
+  const key = name => byName.get(name)?.keyShort || '未绑定';
+  const pair = (a, b, role, desc) => ({
+    keys: [key(a), key(b)].join(' · '), title: [a, b].join(' / '), role, desc,
+  });
+  const paged = ['嗜血', '旋风斩', '英勇打击', '顺劈斩', '斩杀', '拳击', '拦截', '压制', '狂暴姿态']
+    .filter(name => byName.get(name)?.bar === 1);
+  return {
+    summary: `嗜血 ${key('嗜血')}、旋风斩 ${key('旋风斩')}。怒气有余时，单体按 ${key('英勇打击')} 排英勇，多目标按 ${key('顺劈斩')} 排顺劈。低于 20% 血量用 ${key('斩杀')} 斩杀。`,
+    warning: paged.length ? `当前自定义方案的${paged.join('、')}会随姿态翻页。可拖到动作条 2 或 3，或点「重置为推荐」采用新布局。` : '',
+    rules: [
+      pair('嗜血', '旋风斩', 'core', '起手先打嗜血，旋风斩兼顾单体和群体。'),
+      pair('英勇打击', '顺劈斩', 'aoe', '两者都占下一次普攻，按目标数量二选一。'),
+      pair('斩杀', '断筋', 'core', '低血量时留怒斩杀，追击时用断筋减速。'),
+      pair('拳击', '拦截', 'interrupt', '打断读条或快速贴身。装好突进宏后，脱战时同键冲锋。'),
+      pair('压制', '狂暴姿态', 'mobility', '敌人躲闪后可切战斗姿态打压制，打完切回狂暴。'),
+      pair('血性狂暴', '鲁莽挥击', 'buff', '前者用生命换怒气，后者让接下来的近战攻击额外回怒。'),
+      pair('死亡之愿', '鲁莽', 'burst', '两招分开按，开之前留意额外承伤。'),
+      pair('狂暴之怒', '盾墙', 'def', '狂暴之怒应对恐惧。盾墙需要防御姿态和盾牌。'),
+    ],
+  };
+}
+
 function renderKeybindsBody() {
   const host = $('keybinds');
   if (!host || !kbMeta || !kbData) return;
   const cdef = kbMeta.classes.find(c => c.id === kbCls);
   const d = kbData;
   const hasCustom = Boolean(kbLoadCustom());
+  const fury = d.cls === 'WARRIOR' && d.spec === 'Fury' ? kbFuryGuide(kbFlattenSlots(d)) : null;
 
   const clsRow = kbMeta.classes.map(c =>
     `<button type="button" class="kb-cls-btn${c.id === kbCls ? ' active' : ''}" style="--cls-c:${c.color}" data-kb-cls="${c.id}"><i></i>${esc(c.name)}</button>`
@@ -312,7 +342,9 @@ function renderKeybindsBody() {
     `<button type="button" class="kb-preset-btn${p.id === kbPreset ? ' active' : ''}" data-kb-preset="${p.id}" title="${esc(p.desc)}">${esc(p.name)}</button>`
   ).join('');
 
-  const barsHtml = d.bars.map(b => `
+  // Lead with the rotation while keeping game bar IDs and export order intact.
+  const displayBars = fury ? [d.bars[1], d.bars[0], d.bars[2]] : d.bars;
+  const barsHtml = displayBars.map(b => `
     <div class="kb-bar-block">
       <div class="kb-bar-title">
         <b>${esc(b.name)}</b>
@@ -354,7 +386,7 @@ function renderKeybindsBody() {
         </div>`).join('')}</div>`
     : `<div class="kb-strafe-tip">当前专精以原生技能为主，点击任意动作条格可查看使用建议。</div>`;
 
-  const rulesHtml = (kbMeta.rules || []).map(r => {
+  const rulesHtml = (fury?.rules || kbMeta.rules || []).map(r => {
     const rc = kbMeta.roles?.[r.role]?.color || '#f0b95b';
     return `<div class="kb-rule-row" style="--rc:${rc}">
       <span class="kb-rule-k">${esc(r.keys)}</span>
@@ -382,8 +414,8 @@ function renderKeybindsBody() {
           <b>${esc(d.clsName)} · ${esc(d.specName)} 推荐手感说明</b>
           <span class="kb-role-tag ${d.specRole}">${KB_ROLE_ZH[d.specRole] || d.specRole} · 3 动作条 36 键</span>
         </div>
-        <div>${esc(d.summary)}</div>
-        ${d.stanceNote ? `<div class="kb-stance-tip">${esc(d.stanceNote)}</div>` : ''}
+        <div>${esc(fury?.summary || d.summary)}</div>
+        ${d.stanceNote ? `<div class="kb-stance-tip">${esc(fury?.warning || d.stanceNote)}</div>` : ''}
         <div class="kb-strafe-tip">${esc(d.strafeTip)}</div>
       </div>
     </div>
@@ -412,7 +444,7 @@ function renderKeybindsBody() {
         ${macrosHtml}
       </div>
       <div class="box kb-rules-card">
-        <h3>跨全职业统一肌肉记忆法则</h3>
+        <h3>${fury ? '狂暴战实战键位速查' : '跨全职业统一肌肉记忆法则'}</h3>
         <div class="kb-rules-list">${rulesHtml}</div>
       </div>
     </div>`;

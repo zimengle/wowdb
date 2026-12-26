@@ -126,6 +126,25 @@ def _mark_slot(tip: str = '一键给当前目标标记骷髅，方便集火') ->
     )
 
 
+def _fury_keys(preset: str) -> dict[int, list[str]]:
+    # Keep the rotation and stance controls on fixed bars 2 and 3.
+    # Only change the keys needed for thumb buttons or Q/E strafing.
+    # 鲁莽挥击 / 乘胜追击 / 破胆怒吼 / 刺耳怒吼
+    utility = {
+        'ergo': ['V', 'SHIFT-4', 'G', 'SHIFT-G'],
+        'mouse': ['F', 'V', 'G', 'SHIFT-G'],
+        'classic': ['SHIFT-4', 'SHIFT-5', 'SHIFT-G', 'SHIFT-R'],
+    }[preset]
+    finish = ['V', 'G'] if preset == 'classic' else ['E', 'Q']
+    reaction = ['BUTTON4', 'BUTTON5'] if preset == 'mouse' else ['R', 'F']
+    return {
+        1: ['5', *utility, 'T', 'SHIFT-T', 'SHIFT-F', 'SHIFT-V', 'CTRL-G', 'ALT-5', 'ALT-G'],
+        2: ['1', '2', '3', '4', *finish, *reaction, '`', 'X', 'C', 'Z'],
+        3: ['ALT-1', 'ALT-2', 'R' if preset == 'mouse' else 'SHIFT-2', 'ALT-4', 'SHIFT-Z', 'SHIFT-X',
+            'ALT-3', 'SHIFT-1', 'SHIFT-3', 'ALT-X', 'SHIFT-SPACE', 'SHIFT-C'],
+    }
+
+
 # ---------- All 28 Canonical Specs Across All 9 Classes (WoW Infinite 1.60.1) ----------
 # Each spec defines:
 #   summary: ergonomic design notes
@@ -184,50 +203,60 @@ SPEC_LAYOUTS: dict[str, dict[str, dict]] = {
             },
         ),
         'Fury': dict(
-            summary='狂怒战讲究高频丝滑倾泻怒气：「嗜血 → 旋风斩 → 英勇/顺劈排队」放在 1–3 与 Q/E；T 放核心死亡之愿，Shift+F 放鲁莽大招，斩杀阶段左手 1/5/E 节奏极度顺滑。',
-            stanceNote='狂怒战常驻狂暴姿态（Bar 1 对应狂暴姿态页）；压制与冲锋宏会自动切换姿态。',
+            summary='单体和多目标都用嗜血、旋风斩。怒气有余再排下一刀，单体用英勇打击，多目标换顺劈斩。进入斩杀期，优先把怒气留给斩杀。',
+            stanceNote='脱战切到狂暴姿态再导入，勾选按键、技能和配套宏。冲锋后可先打嗜血，再用旋风斩宏切回狂暴姿态。需要切姿态时，切好后再按一次。',
+            keys={preset: _fury_keys(preset) for preset in ('ergo', 'mouse', 'classic')},
+            strafeTips={
+                'mouse': '侧键 M4 / M5 对应 BUTTON4 / BUTTON5。Q / E 已分配技能，建议把 A / D 设为左右平移。',
+                'classic': '本方案不占用 Q / E。若之前导入过其他方案，请在游戏里确认 Q / E 仍绑定左右平移。',
+            },
+            barDescriptions={
+                1: '随姿态翻页 · 狂暴姿态下的爆发、控场和辅助技能',
+                2: '固定 · 输出、打断、冲锋和回怒，切姿态后键位不变',
+                3: '固定 · 姿态、压制、应急防御和消耗品',
+            },
             bars={
                 1: [
-                    _slot('嗜血', 'core', '狂怒战第一核心输出技，卡 CD 必打', macro_name='GV嗜血', macro_body='#showtooltip 嗜血\n/startattack\n/cast 嗜血'),
-                    _slot('旋风斩', 'core', '高武器伤害顺发，单体与 AOE 均卡 CD 使用', macro_name='GV旋风', macro_body='#showtooltip 旋风斩\n/startattack\n/cast 旋风斩'),
-                    _slot('英勇打击', 'core', '不占 GCD，高怒气时保持排队消除副手未命中惩罚'),
-                    _slot('鲁莽挥击', 'core', '无限服狂怒系新爆发技，CD 转好立即穿插', spell_id=1329555),
-                    _slot('斩杀', 'core', '20% 以下高怒斩杀爆发阶段核心键'),
-                    _slot('顺劈斩', 'aoe', '双目标及以上替代英勇打击，高效泄怒'),
-                    _slot('断筋', 'core', '怒气富余时触发乱舞/风怒，兼顾减速留人'),
-                    _slot('拳击', 'interrupt', '统一 R 键秒断施法', macro_name='GV拳击', macro_body='#showtooltip 拳击\n/stopcasting\n/cast 拳击'),
-                    _slot('拦截', 'mobility', '统一 F 键：战斗中拦截贴身，脱战切战斗冲锋', macro_name='GV冲锋拦截', macro_body='#showtooltip [combat] 拦截; 冲锋\n/startattack\n/cast [nocombat,nostance:1] 战斗姿态\n/cast [combat,nostance:3] 狂暴姿态\n/cast [combat] 拦截; 冲锋'),
-                    _slot('破胆怒吼', 'cc', '统一 G 键群恐自保或打断小怪群'),
-                    _slot('死亡之愿', 'burst', '统一 T 键 30 秒增伤 + 免疫恐惧核心爆发'),
-                    _slot('狂暴之怒', 'def', '统一 ` 键解恐惧 + 挨打回怒'),
+                    _slot('破甲攻击', 'core', '团队分配你叠破甲时使用，留意仇恨'),
+                    _slot('鲁莽挥击', 'burst', '点出天赋后使用，让接下来的近战攻击额外回怒', spell_id=1329555),
+                    _slot('乘胜追击', 'core', '击杀后亮起时使用，打伤害并回血', spell_id=402927),
+                    _slot('破胆怒吼', 'cc', '群恐前停止普攻，避免立刻打醒目标', macro_name='GV破胆', macro_body='#showtooltip 破胆怒吼\n/stopattack\n/cast 破胆怒吼'),
+                    _slot('刺耳怒吼', 'cc', '点出天赋后可减速周围敌人'),
+                    _slot('死亡之愿', 'burst', '提高物理伤害并免疫恐惧，注意额外承伤'),
+                    _slot('鲁莽', 'burst', '留给需要集中爆发的阶段，注意额外承伤'),
+                    _trinket_slot('独立开启可用饰品，按战斗节奏配合死亡之愿'),
+                    _slot('猛击', 'core', '需要站定读条，移动中优先用瞬发技能', spell_id=1310200),
+                    _slot('挑战怒吼', 'interrupt', '紧急群嘲，接怪前先确认自己能扛住'),
+                    _slot('投掷', 'util', '装备投掷武器时远程引怪，使用弓枪时换成对应的射击技能', spell_id=2764),
+                    _mark_slot(),
                 ],
                 2: [
-                    _slot('盾墙', 'def', '紧急切盾保命大招'),
-                    _slot('破釜沉舟', 'def', '副保命瞬间抬升 30% 最大血量'),
-                    _slot('战斗怒吼', 'dispel', '统一 C 键保持全小队攻强 Buff'),
-                    _slot('刺耳怒吼', 'aoe', '统一 V 键范围减速控场，风筝小怪极佳'),
-                    _slot('破甲攻击', 'core', 'Boss 起手配合坦克迅速叠满 5 层破甲'),
-                    _slot('压制', 'core', '怒气低时切战斗姿态抢打暴击压制'),
-                    _slot('乘胜追击', 'core', '击杀后免费回血斩击，续航利器', spell_id=402927),
-                    _slot('血性狂暴', 'burst', '开怪前提前攒怒气，平滑起手'),
-                    _slot('挫志怒吼', 'cc', '群体降敌攻强，团本分担减伤'),
-                    _slot('雷霆一击', 'aoe', '降低近战敌人攻速'),
-                    _slot('鲁莽', 'burst', '斩杀期配合死亡之愿开启 100% 暴击'),
-                    _slot('反击风暴', 'def', '切战斗姿态应对多只物理怪'),
+                    _slot('嗜血', 'core', '贴身后开启普攻并打嗜血，不强制切姿态', macro_name='GV嗜血', macro_body='#showtooltip 嗜血\n/startattack\n/cast 嗜血'),
+                    _slot('旋风斩', 'core', '单体和群体都用。冲锋或压制后，先切回狂暴姿态，再按一次出招', macro_name='GV旋风', macro_body='#showtooltip 旋风斩\n/startattack\n/cast [nostance:3] 狂暴姿态; 旋风斩'),
+                    _slot('英勇打击', 'core', '单体泄怒，替换下一次普攻。怒气紧张时留给嗜血和旋风斩'),
+                    _slot('顺劈斩', 'aoe', '多目标时替代英勇打击，附近有受控目标时慎用'),
+                    _slot('斩杀', 'core', '目标生命值低于 20% 时收尾，减少英勇打击和顺劈斩'),
+                    _slot('断筋', 'cc', '单体减速，追击时贴住目标'),
+                    _slot('拳击', 'interrupt', '狂暴姿态直接拳击，其他姿态持盾用盾击，双持则先切狂暴再按一次', macro_name='GV打断', macro_body='#showtooltip\n/stopcasting\n/cast [stance:3] 拳击; [equipped:盾牌] 盾击; 狂暴姿态'),
+                    _slot('拦截', 'mobility', '脱战冲锋，战斗中拦截。若先切了姿态，再按一次突进', macro_name='GV狂怒突进', macro_body='#showtooltip [combat] 拦截; 冲锋\n/cast [nocombat,nostance:1] 战斗姿态; [nocombat] 冲锋; [nostance:3] 狂暴姿态; 拦截'),
+                    _slot('狂暴之怒', 'def', '解恐惧或提前免疫恐惧，必要时先切狂暴姿态', macro_name='GV狂暴之怒', macro_body='#showtooltip 狂暴之怒\n/cast [nostance:3] 狂暴姿态\n/cast 狂暴之怒'),
+                    _slot('血性狂暴', 'burst', '消耗生命补怒，起手缺怒或断怒时使用'),
+                    _slot('战斗怒吼', 'buff', '开怪后记得补吼，维持队伍攻强加成'),
+                    _slot('狂暴姿态', 'buff', '冲锋、压制或临时接怪后回到输出姿态，切换前留意怒气损失'),
                 ],
                 3: [
-                    _slot('狂暴姿态', 'buff', '狂怒战常驻输出姿态'),
-                    _slot('战斗姿态', 'buff', '脱战冲锋与压制姿态'),
-                    _slot('防御姿态', 'buff', 'OT 或紧急副坦减伤姿态'),
-                    _slot('嘲讽', 'interrupt', '应急副坦救场（指向优先）', macro_name='GV嘲讽', macro_body='#showtooltip 嘲讽\n/cast [nostance:2] 防御姿态\n/cast [@mouseover,harm,nodead][] 嘲讽'),
-                    _trinket_slot('与死亡之愿同步开饰品'),
-                    _potion_slot('强效怒气/自由行动药水', '预留强效怒气药水或大红'),
-                    _slot('缴械', 'cc', '缴械高伤害物理怪'),
-                    _slot('挑战怒吼', 'interrupt', '危急时刻群体强制拉住所有怪 6 秒'),
-                    _slot('射击', 'util', '远程弓/枪引怪'),
-                    _slot('绷带 / 食物', 'util', '脱战快速回血', kind='util', fallback_icon=133685),
-                    _mount_slot(),
-                    _mark_slot(),
+                    _slot('战斗姿态', 'buff', '冲锋、压制、反击风暴使用的姿态'),
+                    _slot('防御姿态', 'buff', '临时接怪、缴械或持盾防御'),
+                    _slot('压制', 'core', '敌人躲闪后，低怒时切战斗姿态，再按一次压制', macro_name='GV压制', macro_body='#showtooltip 压制\n/startattack\n/cast [nostance:1] 战斗姿态; 压制'),
+                    _slot('嘲讽', 'interrupt', '应急接怪，优先嘲讽鼠标指向的敌人', macro_name='GV嘲讽', macro_body='#showtooltip 嘲讽\n/cast [nostance:2] 防御姿态\n/cast [@mouseover,harm,nodead][] 嘲讽'),
+                    _slot('盾墙', 'def', '需要先装备盾牌并切到防御姿态，不会自动换装'),
+                    _potion_slot('强效怒气/自由行动药水', '手动放入常用药水'),
+                    _slot('反击风暴', 'def', '战斗姿态下应对正面的近战围攻'),
+                    _slot('缴械', 'cc', '防御姿态下缴械近战敌人'),
+                    _slot('雷霆一击', 'aoe', '战斗姿态下降低附近敌人的攻击速度'),
+                    _slot('绷带 / 食物', 'util', '手动放入绷带或食物', kind='util', fallback_icon=133685),
+                    _mount_slot(tip='手动放入常用坐骑'),
+                    _slot('挫志怒吼', 'cc', '降低周围敌人的近战攻击强度'),
                 ],
             },
         ),
@@ -1838,7 +1867,7 @@ def build_spec_layout(cls: str, spec: str, preset: str = 'ergo', custom_slots: l
     for bdef in BAR_DEFS:
         bid = bdef['id']
         raw_bar = raw_spec['bars'][bid]
-        preset_keys = pr['bars'][bid]
+        preset_keys = raw_spec.get('keys', {}).get(pr['id'], pr['bars'])[bid]
         b_slots = []
         for idx_0 in range(12):
             slot_num = idx_0 + 1
@@ -1891,8 +1920,11 @@ def build_spec_layout(cls: str, spec: str, preset: str = 'ergo', custom_slots: l
                     bar=bid, slot=slot_num, spellName=nm, tip=tip, icon=resolved['icon'],
                 ))
 
+        desc = raw_spec.get('barDescriptions', {}).get(bid, bdef['desc'])
+        if custom_map and 'barDescriptions' in raw_spec:
+            desc = '随姿态翻页' if bid == 1 else '固定 · 切姿态后键位不变'
         bars_out.append(dict(
-            id=bid, name=bdef['name'], short=bdef['short'], desc=bdef['desc'],
+            id=bid, name=bdef['name'], short=bdef['short'], desc=desc,
             cmdPrefix=bdef['cmdPrefix'], slots=b_slots,
         ))
 
@@ -1910,7 +1942,7 @@ def build_spec_layout(cls: str, spec: str, preset: str = 'ergo', custom_slots: l
         specRole=sp_def['role'],
         preset=pr['id'],
         presetName=pr['name'],
-        strafeTip=pr['strafeTip'],
+        strafeTip=raw_spec.get('strafeTips', {}).get(pr['id'], pr['strafeTip']),
         summary=raw_spec['summary'],
         stanceNote=raw_spec.get('stanceNote', ''),
         bars=bars_out,
