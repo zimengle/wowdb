@@ -7,6 +7,8 @@ inside the runtime archives, including Python's LICENSE.txt and bundled package 
 https://github.com/astral-sh/python-build-standalone/releases/tag/20261215
 https://www.python.org/downloads/source/
 
+trainer_services.json groups trainer NPCs, requirements and observed prices per
+spell and reputation standing from Efficient Games, EG Link wowf (CC BY 4.0).
 npc_displays.json contains an adapted NPC display identifier index from Efficient Games,
 EG Link wowf, merged by build and ordered by appearance frequency.
 https://efficient.games/

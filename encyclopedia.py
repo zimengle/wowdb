@@ -30,9 +30,13 @@ from item_prices import dbc_records, ITEM_SPARSE_HASH, no_vendor_ids, sell_price
 from paths import BASE, CLIENT, DB, PROF, ROOT
 
 ENCYC_DB = BASE / 'data' / 'wow_encyclopedia.sqlite'
-SCHEMA_VER = 9
+SCHEMA_VER = 11
 
 ADDONS = CLIENT / 'Interface' / 'AddOns'
+SPELL_TOC = ADDONS / 'DungeonsForeverSpell/DungeonsForeverSpell.toc'
+LEGACY_BOOK = ADDONS / 'DungeonsForeverSpell/Core/Data/Data_SpellBook.lua'
+CLASS_QUESTS = ADDONS / 'DungeonsForeverClass/Core/Data/Data_ClassQuest.lua'
+TALENT_TREES = ADDONS / 'DungeonsForeverClass/Core/Data/Data_TalentTrees.lua'
 LOOT_TOKENS = ADDONS / 'DungeonsForever/Core/Data/Data_LootToken.lua'
 GEAR_VENDOR_GOODS = ADDONS / 'DungeonsForeverGear' / 'Core' / 'Data' / 'Data_GearVendorGoods.lua'
 
@@ -1206,6 +1210,137 @@ def _parse_lua_var(path: Path, marker: str):
         return {}
 
 
+def _spell_table(meta, key):
+    """Read a chunked base64 Lua literal from DungeonsForeverSpell, without running Lua."""
+    raw = _toc_stored(meta, 'X-DFP-' + key)
+    if not raw:
+        return {}
+    try:
+        value, _ = leveling.parse_lua(base64.b64decode(raw, validate=True).decode('utf-8'))
+        return leveling._as_dict(value)
+    except (ValueError, IndexError):
+        return {}
+
+
+def _index_class_spells(spells, classes, extra, quests, trees):
+    quest_ids = defaultdict(list)
+    for qid, q in quests.items():
+        for sid in leveling._as_list(q.get('spells')):
+            quest_ids[sid].append(qid)
+    for sid, ids in extra.get('quest', {}).items():
+        quest_ids[sid].extend(leveling._as_list(ids))
+
+    # A shared passive has one spell ID but different level gates and teachers per class.
+    for tag, rows in extra.get('passive', {}).items():
+        if tag not in CLASS_ZH:
+            continue
+        for sid, level in leveling._as_list(rows):
+            if sid in spells:
+                spells[sid]['is_class_spell'] = 1
+                spells[sid].setdefault('learning', dict(kind='shared', levels={}))['levels'][tag] = level
+
+    for tag, info in classes.items():
+        if tag not in CLASS_ZH or not isinstance(info, dict):
+            continue
+        fixes = extra.get('fix', {}).get(tag, {})
+        nodes = {node.get('spid'): (tree['name'], node['row'])
+                 for tree in leveling._as_list(trees.get(tag, {}).get('trees'))
+                 for node in leveling._as_list(tree.get('nodes')) if node.get('row')}
+        for tab in leveling._as_list(info.get('tabs')):
+            for sp in leveling._as_list(tab.get('spells')):
+                if not isinstance(sp, dict) or not sp.get('id'):
+                    continue
+                # The book uses the highest rank's ID, but learnLv is for the first rank.
+                base = _int(fixes.get(sp['id'], sp.get('learnLv')))
+                ranks = [[_int(r.get('rank')), _int(r.get('learn')), _int(r['id'])]
+                         for r in leveling._as_list(sp.get('ranks')) if isinstance(r, dict) and r.get('id')]
+                first = ranks[0][2] if ranks else sp['id']
+                source = dict(races=_s(sp.get('races')))
+                if sp.get('isTalent'):
+                    tree, row = nodes.get(first, (_s(tab.get('name')), 0))
+                    source.update(tree=tree, tier=row)
+                    if not base and row:
+                        base = 10 + (row - 1) * 5
+                        source['estimated'] = True
+                if ranks and (not ranks[0][1] or sp['id'] in fixes):
+                    ranks[0][1] = base
+                for rank, lv, sid in ranks or [[0, base, sp['id']]]:
+                    cur = spells.setdefault(sid, dict(
+                        id=sid, name=_s(sp.get('name')), subtext=f'等级 {rank}' if rank else '',
+                        description='', prof_id=0, prof_name='', skill_req=0, crafted_item_id=0,
+                        crafted_qty_min=0, reagents=[], is_recipe=0))
+                    cur.update(class_tag=tag, class_tab=_s(tab.get('name')), learn_lv=lv,
+                               is_class_spell=1, ranks=ranks)
+                    learn = dict(source, kind='trainer')
+                    if sp.get('isTalent'):
+                        learn['kind'] = 'talent' if sid == first else 'talentRank'
+                    elif quest_ids.get(sid):
+                        learn.update(kind='quest', quests=list(dict.fromkeys(quest_ids[sid])))
+                    elif tag == 'MAGE' and _s(sp.get('name')).startswith(('传送：', '传送门：')):
+                        learn.update(kind='portal', city=sp['name'].split('：', 1)[1])
+                    elif lv == 1:
+                        learn['kind'] = 'initial'
+                    cur['learning'] = learn
+
+
+def _index_trainer_services(spells, trainers, npcs):
+    """Include spells absent from the addon book only when a class trainer taught that ID."""
+    labels = {name + '训练师': tag for tag, name in CLASS_ZH.items()}
+    tags = {npc['id']: tag for tag, rows in trainers.items() for npc in rows if tag in CLASS_ZH}
+    tags.update({nid: labels[n['subname']] for nid, n in npcs.items() if n['subname'] in labels})
+    groups = defaultdict(list)
+    for sid, service in leveling.trainer_services().items():
+        spell = spells.get(sid)
+        if not spell:
+            continue
+        if spell['is_class_spell']:
+            if spell['learning']['kind'] == 'shared':
+                continue
+            if service.get('level') and not spell['learn_lv']:
+                spell['learn_lv'] = service['level']
+            if spell['learning']['kind'] == 'initial':
+                spell['learning']['kind'] = 'trainer'
+            continue
+        classes = {tags[nid] for nid in service['npcs'] if nid in tags}
+        if len(classes) != 1:
+            continue
+        tag = classes.pop()
+        spell.update(class_tag=tag, learn_lv=service.get('level', 0), is_class_spell=1,
+                     learning=dict(kind='trainer'))
+        rank = re.fullmatch(r'等级\s*(\d+)', spell['subtext'])
+        if rank:
+            groups[tag, spell['name']].append([int(rank[1]), spell['learn_lv'], sid])
+    for ranks in groups.values():
+        if len(ranks) > 1 and len({r[0] for r in ranks}) == len(ranks):
+            ranks.sort()
+            for _, _, sid in ranks:
+                spells[sid]['ranks'] = ranks
+
+
+def _class_trainers(data, npcs, zone_label):
+    result = {}
+    for tag, name in {**CLASS_ZH, 'PORTAL': '传送门'}.items():
+        entries = leveling._as_list(data.get(tag)) or [
+            dict(npc=n['id']) for n in npcs.values() if n['subname'] == name + '训练师']
+        trainers = []
+        for entry in entries:
+            nid = _int(entry.get('npc'))
+            npc = npcs.get(nid, {})
+            zid = entry.get('zoneId') or npc.get('zone_id')
+            points = npc.get('spawns', {}).get(zid)
+            coord = ''
+            if entry.get('x') is not None and entry.get('y') is not None:
+                coord = f"{entry['x']},{entry['y']}"
+            elif points:
+                coord = ','.join(map(str, points[0]))
+            side = {'Alliance': 'A', 'Horde': 'H', 'Both': 'N'}.get(entry.get('faction'), npc.get('friendly'))
+            trainers.append(dict(id=nid if npc else 0, name=entry.get('name') or npc.get('name'),
+                                 zone=zone_label(zid), coord=coord, faction=side,
+                                 capital=zid in leveling.CAPITAL_IDS))
+        result[tag] = trainers
+    return result
+
+
 def loot_token_rewards():
     """Keep the addon's choice order, independent of class and specialization filters."""
     raw = _parse_lua_var(LOOT_TOKENS, 'ns.LootToken =')
@@ -1224,7 +1359,8 @@ def _slots(value, count):
 
 
 def _vendor_catalog_version():
-    files = (GEAR_VENDOR_GOODS, PROF / 'Sources.lua', PROF / 'Locales' / 'zhCN.lua')
+    files = (GEAR_VENDOR_GOODS, PROF / 'Sources.lua', PROF / 'Locales' / 'zhCN.lua',
+             SPELL_TOC, LEGACY_BOOK, CLASS_QUESTS, TALENT_TREES, leveling.TRAINER_SERVICES)
     return json.dumps([p.stat().st_mtime_ns if p.is_file() else 0 for p in files])
 
 
@@ -1460,7 +1596,8 @@ def _build_schema(con: sqlite3.Connection):
             reagents_json TEXT NOT NULL DEFAULT '[]',
             is_recipe INTEGER NOT NULL DEFAULT 0,
             is_class_spell INTEGER NOT NULL DEFAULT 0,
-            ranks_json TEXT NOT NULL DEFAULT '[]'
+            ranks_json TEXT NOT NULL DEFAULT '[]',
+            learning_json TEXT NOT NULL DEFAULT '{}'
         );
         CREATE TABLE item_sets (
             id INTEGER PRIMARY KEY,
@@ -2462,22 +2599,20 @@ def build_index(out_path: Path = ENCYC_DB, db_items=None, db_spells=None, cat=No
         for sid, rec in cat.recipes_by_spell.items():
             if not isinstance(sid, int):
                 continue
-            reags = [[_int(m.get('itemID')), _int(m.get('count'))]
-                     for m in leveling._as_list(rec.get('reagents'))
-                     if isinstance(m, dict) and _int(m.get('itemID')) > 0]
-            cid = _int(rec.get('outputItemID'))
-            pname = market.PROFESSIONS.get(_int(rec.get('skillLineID')), '')
+            reags = rec['mats']
+            cid = rec['output']
+            _, pname, _, pid, _ = leveling.PROF_BY_SLUG[rec['slug']]
             cur = spells_map.get(sid)
             if cur is None:
                 spells_map[sid] = dict(
                     id=sid, name=cat.spell_name(sid), subtext='', description='',
-                    prof_id=_int(rec.get('skillLineID')), prof_name=pname,
+                    prof_id=pid, prof_name=pname,
                     skill_req=_int(rec.get('learnedAt')), class_tag='', class_tab='', learn_lv=0,
-                    crafted_item_id=cid, crafted_qty_min=max(1, _int(rec.get('outputCountMin'), 1)),
+                    crafted_item_id=cid, crafted_qty_min=rec['yieldMin'],
                     reagents=reags, is_recipe=1, is_class_spell=0, ranks=[],
                 )
             else:
-                cur['prof_id'] = cur['prof_id'] or _int(rec.get('skillLineID'))
+                cur['prof_id'] = cur['prof_id'] or pid
                 cur['prof_name'] = pname or cur['prof_name']
                 cur['skill_req'] = _int(rec.get('learnedAt')) or cur['skill_req']
                 if cid and not cur['crafted_item_id']:
@@ -2486,38 +2621,20 @@ def build_index(out_path: Path = ENCYC_DB, db_items=None, db_spells=None, cat=No
                     cur['reagents'] = reags
                 cur['is_recipe'] = 1
 
-    sb_raw = _parse_lua_var(ADDONS / 'DungeonsForeverSpell' / 'Core' / 'Data' / 'Data_SpellBook.lua', 'ns.SpellBookData =')
-    if isinstance(sb_raw, dict) and isinstance(sb_raw.get('classes'), dict):
-        for ctag, cinfo in sb_raw['classes'].items():
-            if not isinstance(cinfo, dict):
-                continue
-            for tab in leveling._as_list(cinfo.get('tabs')):
-                if not isinstance(tab, dict):
-                    continue
-                tname = _s(tab.get('name'))
-                for sp in leveling._as_list(tab.get('spells')):
-                    if not isinstance(sp, dict) or not sp.get('id'):
-                        continue
-                    sid = _int(sp['id'])
-                    ranks = []
-                    for rk in leveling._as_list(sp.get('ranks')):
-                        if isinstance(rk, dict):
-                            ranks.append([_int(rk.get('rank')), _int(rk.get('learn')), _int(rk.get('id'))])
-                    cur = spells_map.get(sid)
-                    if cur is None:
-                        spells_map[sid] = dict(
-                            id=sid, name=_s(sp.get('name')), subtext='', description='',
-                            prof_id=0, prof_name='', skill_req=0,
-                            class_tag=_s(ctag), class_tab=tname, learn_lv=_int(sp.get('learnLv')),
-                            crafted_item_id=0, crafted_qty_min=0, reagents=[],
-                            is_recipe=0, is_class_spell=1, ranks=ranks,
-                        )
-                    else:
-                        cur['class_tag'] = _s(ctag)
-                        cur['class_tab'] = tname
-                        cur['learn_lv'] = _int(sp.get('learnLv'))
-                        cur['is_class_spell'] = 1
-                        cur['ranks'] = ranks
+    spell_meta = _load_toc_meta(SPELL_TOC)
+    legacy = leveling._as_dict(_parse_lua_var(LEGACY_BOOK, 'ns.SpellBookData ='))
+    classes = leveling._as_dict(legacy.get('classes'))
+    for tag in CLASS_ZH:
+        current = _spell_table(spell_meta, 'SPELLBOOK-CN-' + tag)
+        if current:
+            classes[tag] = current
+    _index_class_spells(spells_map, classes, _spell_table(spell_meta, 'SPELLEXTRA-CN'),
+                        _parse_lua_var(CLASS_QUESTS, 'ns.ClassQuestInfo ='),
+                        _parse_lua_var(TALENT_TREES, 'ns.TalentTrees ='))
+    trainers = _class_trainers(_spell_table(spell_meta, 'TRAINER-CN').get('classes', {}),
+                               npcs_map, zone_label)
+
+    _index_trainer_services(spells_map, trainers, npcs_map)
 
     # 7. Factions: DungeonsForeverFaction + DB2 Faction
     factions_map: dict[int, dict] = {}
@@ -2707,7 +2824,7 @@ def build_index(out_path: Path = ENCYC_DB, db_items=None, db_spells=None, cat=No
                 list(quest_items_links),
             )
             con.executemany(
-                'INSERT OR REPLACE INTO spells VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT OR REPLACE INTO spells VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 [(
                     sp['id'], sp['name'], sp['subtext'], sp['description'],
                     sp['prof_id'], sp['prof_name'], sp['skill_req'],
@@ -2716,6 +2833,7 @@ def build_index(out_path: Path = ENCYC_DB, db_items=None, db_spells=None, cat=No
                     json.dumps(sp['reagents'], separators=(',', ':')),
                     sp['is_recipe'], sp['is_class_spell'],
                     json.dumps(sp['ranks'], separators=(',', ':')),
+                    json.dumps(sp.get('learning', {}), ensure_ascii=False, separators=(',', ':')),
                 ) for sp in spells_map.values()],
             )
             con.executemany(
@@ -2750,6 +2868,7 @@ def build_index(out_path: Path = ENCYC_DB, db_items=None, db_spells=None, cat=No
             elapsed = round(time.time() - t0, 2)
             con.executemany('INSERT OR REPLACE INTO meta VALUES (?,?)', [
                 ('schema_ver', str(SCHEMA_VER)),
+                ('class_trainers', json.dumps(trainers, ensure_ascii=False)),
                 ('vendor_catalog', _vendor_catalog_version()),
                 ('no_vendor_ids', json.dumps(sorted(no_vendor_ids()))),
                 ('built_at', str(int(time.time()))),
@@ -2758,6 +2877,124 @@ def build_index(out_path: Path = ENCYC_DB, db_items=None, db_spells=None, cat=No
             con.commit()
         tmp_db.replace(out_path)
     return out_path
+
+
+def _learning_quest(con, qid, faction, fallback=None):
+    row = con.execute('SELECT name, faction, req_lv, started_by_json FROM quests WHERE id=?', (qid,)).fetchone()
+    if not row:
+        return dict(fallback or {'id': qid, 'name': f'任务 #{qid}'}, missing=True)
+    if row['faction'] in ('A', 'H') and row['faction'] != faction:
+        return None
+    quest = dict(fallback or {}, id=qid, name=row['name'], minLevel=row['req_lv'])
+    for nid in json.loads(row['started_by_json']).get('npcs', []):
+        npc = con.execute('SELECT * FROM npcs WHERE id=?', (nid,)).fetchone()
+        if not npc or (npc['friendly'] in ('A', 'H') and npc['friendly'] != faction):
+            continue
+        positions = json.loads(npc['spawns_json']).get(str(npc['zone_id']))
+        quest.update(npcId=nid, npc=npc['name'], zone=npc['zone_name'],
+                     coord=','.join(map(str, positions[0])) if positions else '')
+        break
+    return quest
+
+
+def _spell_class_name(row):
+    if row['is_class_spell'] and not row['class_tag']:
+        return '多职业'
+    return CLASS_ZH.get(row['class_tag'], '')
+
+
+def _observed_trainers(con, sid, faction):
+    prices = leveling.trainer_services().get(sid, {}).get('npcs', {})
+    if not prices:
+        return []
+    teachers = []
+    ids = ','.join('?' for _ in prices)
+    for npc in con.execute(f'SELECT * FROM npcs WHERE id IN ({ids})', tuple(prices)):
+        if npc['friendly'] not in (faction, 'N', 'AH'):
+            continue
+        zid = npc['zone_id']
+        points = json.loads(npc['spawns_json']).get(str(zid))
+        teachers.append(dict(id=npc['id'], name=npc['name'], zone=npc['zone_name'],
+                             coord=','.join(map(str, points[0])) if points else '',
+                             faction=npc['friendly'], capital=zid in leveling.CAPITAL_IDS,
+                             role=npc['subname'], prices=prices[npc['id']]))
+    teachers.sort(key=lambda n: (not n['capital'], not n['coord'], not n['prices']))
+    # Lead with one NPC per city.
+    first = {}
+    for n in teachers:
+        first.setdefault(n['zone'], n)
+    return list(first.values()) + [n for n in teachers if n is not first[n['zone']]]
+
+
+def _spell_sources(con, row, faction, cat, book, trainers):
+    skill = recipe = None
+    observed = _observed_trainers(con, row['id'], faction) if row['is_class_spell'] or row['is_recipe'] else []
+    if row['is_class_spell']:
+        skill = json.loads(row['learning_json'])
+        kind = skill['kind']
+        if kind == 'shared':
+            skill['classes'] = []
+            for tag, level in skill['levels'].items():
+                choices = [n for n in observed if n['role'] == CLASS_ZH[tag] + '训练师']
+                skill['classes'].append(dict(tag=tag, name=CLASS_ZH[tag], level=level, trainers=choices))
+        elif kind == 'quest':
+            skill['quests'] = [q for qid in skill['quests'] if (q := _learning_quest(con, qid, faction))]
+        elif kind == 'portal':
+            skill['trainers'] = [n for n in trainers.get('PORTAL', []) if n['zone'] == skill['city']]
+        elif kind in ('trainer', 'talentRank'):
+            skill['observed'] = bool(observed)
+            skill['trainers'] = observed or sorted(
+                (n for n in trainers.get(row['class_tag'], []) if n['faction'] in (faction, 'AH', 'N')),
+                key=lambda n: not n['capital'])
+    if row['is_recipe'] and cat and cat.available:
+        recipe = leveling.recipe_source(cat, row['id'], faction, book or {}, full=True)
+        if recipe['kind'] == 'trainer':
+            ids = {n['id'] for n in observed}
+            recipe['trainers'] = observed + [n for n in recipe['trainers'] if n['id'] not in ids]
+            prices = sorted({price for n in observed for price in n['prices'].values()})
+            if prices:
+                recipe['trainingPrices'] = prices
+            elif recipe['trainingPrices']:
+                recipe['referenceOnly'] = True
+        recipe['quests'] = [q for old in recipe['quests']
+                            if (q := _learning_quest(con, old['id'], faction, old))]
+        for npc in recipe['trainers'] + recipe['vendors']:
+            if npc['zone'] and npc['coord']:
+                continue
+            loc = con.execute('SELECT zone_id, zone_name, spawns_json FROM npcs WHERE id=?', (npc['id'],)).fetchone()
+            if loc and (not npc['zone'] or npc['zone'] == loc['zone_name']):
+                points = json.loads(loc['spawns_json']).get(str(loc['zone_id']))
+                npc.update(zone=loc['zone_name'], coord=','.join(map(str, points[0])) if points else '')
+        if skill and recipe['kind'] == 'unknown' and not recipe['itemId']:
+            recipe = None
+    return skill, recipe
+
+
+def _learning_preview(con, row, faction, cat, book, trainers):
+    skill, recipe = _spell_sources(con, row, faction, cat, book, trainers)
+    src = recipe or skill
+    if not src:
+        return None
+    if src['kind'] == 'free':
+        return dict(kind='free', label=src['label'])
+    preview = {key: src[key] for key in ('kind', 'label', 'tree', 'estimated', 'observed', 'trainingCost',
+               'trainingPrices', 'referenceOnly', 'vendorPrice', 'ahPrice', 'exchange') if key in src}
+    if src['kind'] == 'shared':
+        preview['requirements'] = [f"{c['name']} {c['level']} 级" for c in src['classes']]
+    for key in ('trainers', 'vendors', 'quests', 'drops', 'extras', 'craftedBy'):
+        if src.get(key):
+            entry = src[key][0]
+            if key == 'vendors' and entry.get('price') and not src.get('exchange'):
+                preview['vendorPrice'] = entry['price']
+            if key == 'drops' and src['kind'] == 'ah':
+                preview['label'] = '怪物掉落'
+            preview.update(place=entry.get('zone'), npc=entry.get('npc') or entry.get('name'))
+            break
+    return preview
+
+
+def _trainer_directory(con):
+    return json.loads(con.execute("SELECT v FROM meta WHERE k='class_trainers'").fetchone()[0])
 
 
 class Encyclopedia:
@@ -3051,7 +3288,7 @@ class Encyclopedia:
                     ).fetchall()
                 return [dict(id=r['id'], name=r['name'], subtext=r['subtext'], prof=r['prof_name'],
                              skill=r['skill_req'], classTag=r['class_tag'],
-                             className=CLASS_ZH.get(r['class_tag'], ''),
+                             className=_spell_class_name(r),
                              learnLv=r['learn_lv'], isRecipe=bool(r['is_recipe']),
                              isClassSpell=bool(r['is_class_spell']),
                              craftedItem=r['crafted_item_id'])
@@ -3113,7 +3350,7 @@ class Encyclopedia:
             )
             return dict(q=q, groups=groups)
 
-    def browse(self, tab: str, params: dict, book=None, *, dungeon_matches=None) -> dict:
+    def browse(self, tab: str, params: dict, book=None, *, dungeon_matches=None, faction='H') -> dict:
         pg = max(1, _int(params.get('pg'), 1))
         per_page = max(10, min(60, _int(params.get('perPage'), 25)))
         offset = (pg - 1) * per_page
@@ -3366,18 +3603,19 @@ class Encyclopedia:
                     where.append('prof_name=?')
                     args.append(params['prof'])
                 if params.get('classTag'):
-                    where.append('class_tag=?')
-                    args.append(params['classTag'])
+                    where.append("(class_tag=? OR (is_class_spell=1 AND class_tag='' AND instr(learning_json, ?)>0))")
+                    args.extend([params['classTag'], json.dumps(params['classTag']) + ':'])
                 wsql = ' AND '.join(where)
-                order_sql = 'skill_req ASC, id ASC' if (skind == 'recipe' or params.get('prof')) else (
-                    'learn_lv ASC, id ASC' if (skind == 'class' or params.get('classTag')) else
-                    'is_recipe DESC, is_class_spell DESC, id ASC'
+                order_sql = 'skill_req=0, skill_req ASC, id ASC' if (skind == 'recipe' or params.get('prof')) else (
+                    'learn_lv=0, learn_lv ASC, id ASC' if (skind == 'class' or params.get('classTag')) else
+                    '(is_recipe AND skill_req>0) DESC, is_class_spell DESC, is_recipe DESC, id ASC'
                 )
                 total = con.execute(f'SELECT count(*) FROM spells WHERE {wsql}', args).fetchone()[0]
                 rows = con.execute(
                     f'SELECT * FROM spells WHERE {wsql} ORDER BY {order_sql} LIMIT ? OFFSET ?',
                     [*args, per_page, offset],
                 ).fetchall()
+                trainers = _trainer_directory(con)
                 # Fetch crafted item icons for recipe rows
                 cids = [r['crafted_item_id'] for r in rows if r['crafted_item_id'] > 0]
                 cmap = {}
@@ -3387,9 +3625,10 @@ class Encyclopedia:
                 return dict(tab=tab, total=total, pg=pg, perPage=per_page, rows=[
                     dict(id=r['id'], name=r['name'], subtext=r['subtext'],
                          desc=r['description'][:120], prof=r['prof_name'], skill=r['skill_req'],
-                         classTag=r['class_tag'], className=CLASS_ZH.get(r['class_tag'], ''),
+                         classTag=r['class_tag'], className=_spell_class_name(r),
                          classTab=r['class_tab'], learnLv=r['learn_lv'],
                          isRecipe=bool(r['is_recipe']), isClassSpell=bool(r['is_class_spell']),
+                         learning=_learning_preview(con, r, faction, self._cat, book, trainers),
                          crafted=cmap.get(r['crafted_item_id']))
                     for r in rows
                 ])
@@ -4090,14 +4329,12 @@ class Encyclopedia:
                     cr = con.execute('SELECT * FROM items WHERE id=?', (r['crafted_item_id'],)).fetchone()
                     if cr:
                         crafted = self._item_summary(cr, book)
-                rec_src = leveling.recipe_source(cat, sid, faction, book or {}, full=True) if (
-                    r['is_recipe'] and cat and cat.available
-                ) else None
+                skill_src, rec_src = _spell_sources(con, r, faction, cat or self._cat, book, _trainer_directory(con))
                 return dict(
-                    type='spell',
+                    type='spell', faction=faction, classSource=skill_src,
                     spell=dict(id=sid, name=r['name'], subtext=r['subtext'], description=r['description'],
                                prof=sp_prof, skill=r['skill_req'],
-                               classTag=r['class_tag'], className=CLASS_ZH.get(r['class_tag'], ''),
+                               classTag=r['class_tag'], className=_spell_class_name(r),
                                classTab=r['class_tab'], learnLv=r['learn_lv'],
                                isRecipe=bool(r['is_recipe']), isClassSpell=bool(r['is_class_spell']),
                                yieldMin=r['crafted_qty_min'],

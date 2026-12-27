@@ -3,14 +3,17 @@ Reads only static Lua data literals (never executes Lua). Monetary values use co
 from collections import defaultdict, namedtuple
 from contextlib import closing
 from math import ceil, floor
+from functools import lru_cache
+import json
 import re
 import sqlite3
 
 import engine
 from item_prices import no_vendor_ids, sell_price
-from paths import DB, PROF
+from paths import BASE, DB, PROF
 
 CAP = 300
+CAPITAL_IDS = {1497, 1519, 1537, 1637, 1638, 1657}
 
 PROF_META = [
     ('alchemy', '炼金术', 'craft', 171, 'alchemy.lua'),
@@ -303,7 +306,7 @@ class Catalog:
                 tools = [str(t) for t in _as_list(rec.get('requiredTools'))]
                 rod_req = max((ROD_TIER.get(t, 0) for t in tools), default=0)
                 item = dict(
-                    spell=sid, slug=slug,
+                    spell=sid, slug=slug, trainingCost=_training_cost({}, rec),
                     name=self.spell_name(sid),
                     kind=rec['outputKind'],
                     output=int(rec.get('outputItemID') or 0),
@@ -393,7 +396,7 @@ class Catalog:
         zname = self.loc['zone'].get(aid) or ''
         coord = f"{best['x']},{best['y']}" if best.get('x') is not None and best.get('y') is not None else ''
         return dict(id=nid, name=name, tag=tag, faction=fac, zone=zname, coord=coord,
-                    capital=bool(zmeta.get('isCapital')))
+                    capital=bool(zmeta.get('isCapital') or aid in CAPITAL_IDS))
 
     def station_name(self, key):
         return self.loc['station'].get(key) or key
@@ -778,6 +781,27 @@ def _exchange_text(v):
     return ' + '.join(parts)
 
 
+TRAINER_SERVICES = BASE / 'trainer_services.json'
+
+
+@lru_cache(maxsize=1)
+def trainer_services():
+    if not TRAINER_SERVICES.is_file():
+        return {}
+    records = json.loads(TRAINER_SERVICES.read_text(encoding='utf-8'))['services']
+    return {int(sid): dict(row, npcs={int(k): v for k, v in row['npcs'].items()})
+            for sid, row in records.items()}
+
+
+def _training_cost(route, recipe):
+    requirements = _as_dict(recipe.get('learningRequirements'))
+    for value in (route.get('trainingCostCopper'), route.get('trainingCost'),
+                  requirements.get('trainingCost'), recipe.get('trainingCostCopper'), recipe.get('trainingCost')):
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return None
+
+
 def recipe_source(cat, spell, faction, book=None, full=False):
     """Resolve how a crafting spell is learned/bought, vendor prices, availability/ease,
     and live AH recipe scroll price. Returns compact summary when full=False, or full detail."""
@@ -798,6 +822,7 @@ def recipe_source(cat, spell, faction, book=None, full=False):
     routes = _as_list(entry.get('routes'))
     has_auto = False
     trainer_raw = []
+    training_cost = None
     total_trainers = 0
     quest_ids = []
     item_routes = []
@@ -811,6 +836,8 @@ def recipe_source(cat, spell, faction, book=None, full=False):
         if k == 'autoGrant':
             has_auto = True
         elif k == 'trainer':
+            if training_cost is None:
+                training_cost = _training_cost(rt, rec)
             trainer_raw.extend(_as_list(rt.get('trainers')))
             total_trainers = max(total_trainers, int(rt.get('totalTrainerCount') or 0))
         elif k == 'quest':
@@ -875,7 +902,7 @@ def recipe_source(cat, spell, faction, book=None, full=False):
                     continue
                 nid = dr.get('npcID')
                 drops.append(dict(
-                    npc=cat.loc['npc'].get(nid) or f'NPC #{nid}',
+                    npcId=nid, npc=cat.loc['npc'].get(nid) or f'NPC #{nid}',
                     zone=cat.loc['zone'].get(dr.get('areaID')) or '',
                     rate=round(float(dr.get('dropRatePct') or 0), 2),
                     minLevel=int(dr.get('minLevel') or 0),
@@ -926,8 +953,8 @@ def recipe_source(cat, spell, faction, book=None, full=False):
         kind, label, ease, easy, buy_cost = 'free', '自动学会', '直接可用', True, 0
         ease_note = '学习专业后自动学会，免费。'
     elif trainers:
-        kind, label, ease, easy, buy_cost = 'trainer', '训练师', '很好学', True, 0
-        ease_note = '找对应专业训练师直接学习（需达到对应技能点）。'
+        kind, label, ease, easy = 'trainer', '训练师', '很好学', True
+        ease_note = '达到专业技能要求后，向下列训练师学习。'
     elif gold_unlim_free:
         v0 = min(v['price'] for v in gold_unlim_free)
         kind, label, ease, easy = 'vendor', '商店不限量', '很好买', True
@@ -1042,6 +1069,9 @@ def recipe_source(cat, spell, faction, book=None, full=False):
         baseBuyPrice=base_buy, vendorPriceMax=vendor_price_max,
         ahMedian=ah_median, ahLots=ah_lots, easeNote=ease_note,
         trainers=trainers, totalTrainers=total_trainers,
+        trainingCost=training_cost,
+        trainingPrices=sorted({cost for prices in trainer_services().get(spell, {}).get('npcs', {}).values()
+                               for cost in prices.values()}) if trainers else [],
         vendors=vendors[:6], oppVendors=opp_vendors,
         quests=quests[:4], drops=drops, extras=extras, craftedBy=crafted_by,
         repReq=rep_req, station=station, tools=tools,

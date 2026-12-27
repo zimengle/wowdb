@@ -5,6 +5,66 @@ import encyclopedia as enc
 
 
 class EncyclopediaTests(unittest.TestCase):
+    def test_spellbook_chunks_and_rank_specific_learning(self):
+        payload = enc.base64.b64encode(b'{tabs={{name="Test",spells={{id=12,learnLv=6,'
+                                        b'ranks={{rank=1,id=11,learn=6},{rank=2,id=12,learn=14}}}}}}}').decode()
+        meta = {'X-DFP-TEST': '~2~', 'X-DFP-TEST-1': payload[:20]}
+        self.assertEqual(enc._spell_table(meta, 'TEST'), {})
+        meta['X-DFP-TEST-2'] = payload[20:]
+        spells = {}
+        enc._index_class_spells(spells, {'MAGE': enc._spell_table(meta, 'TEST')}, {},
+                                {42: {'spells': [11]}}, {})
+        self.assertEqual([spells[s]['learn_lv'] for s in (11, 12)], [6, 14])
+        self.assertEqual(spells[11]['learning']['quests'], [42])
+        self.assertEqual(spells[12]['learning']['kind'], 'trainer')
+        self.assertEqual(spells[12]['ranks'], [[1, 6, 11], [2, 14, 12]])
+
+    def test_training_cost_unknown_is_distinct_from_free(self):
+        cost = enc.leveling._training_cost
+        self.assertIsNone(cost({}, {}))
+        self.assertIsNone(cost({'trainingCostCopper': -1}, {}))
+        self.assertEqual(cost({'trainingCostCopper': 0}, {'trainingCost': 50}), 0)
+        self.assertEqual(cost({}, {'learningRequirements': {'trainingCost': 100}}), 100)
+
+    @unittest.skipUnless(enc.SPELL_TOC.is_file() and enc.CLASS_QUESTS.is_file() and enc.DB.is_file(),
+                         'Infinite class data unavailable')
+    def test_class_learning_sources_and_factions(self):
+        e = enc.Encyclopedia()
+        for side, qid, city in [('A', 6001, '暴风城'), ('H', 6002, '雷霆崖')]:
+            detail = e.detail('spell', 116, faction=side)
+            self.assertEqual(detail['spell']['learnLv'], 4)
+            self.assertEqual(detail['spell']['classTag'], 'MAGE')
+            source = detail['classSource']
+            self.assertTrue(source['observed'])
+            self.assertTrue(any(n['zone'] == city and n['coord'] for n in source['trainers']))
+            self.assertTrue(all(n['faction'] in (side, 'AH', 'N') for n in source['trainers']))
+            quests = e.detail('spell', 5487, faction=side)['classSource']['quests']
+            self.assertTrue(any(q['id'] == qid and q['npcId'] and q['coord'] for q in quests))
+        portal = e.detail('spell', 3561, faction='A')['classSource']
+        self.assertEqual([n['id'] for n in portal['trainers']], [2485])
+        self.assertEqual(e.detail('spell', 12472)['classSource']['kind'], 'talent')
+        self.assertEqual(e.detail('spell', 10199)['spell']['learnLv'], 54)
+        parry = e.detail('spell', 3127)['classSource']['classes']
+        levels = {c['tag']: c['level'] for c in parry}
+        self.assertEqual((levels['WARRIOR'], levels['ROGUE']), (6, 12))
+        for tag in ('WARRIOR', 'ROGUE'):
+            self.assertEqual(e.browse('spells', {'q': '3127', 'classTag': tag})['total'], 1)
+
+    @unittest.skipUnless((enc.PROF / 'Sources.lua').is_file() and enc.DB.is_file(), 'Profession data unavailable')
+    def test_recipe_learning_quotes_are_npc_specific(self):
+        e = enc.Encyclopedia(cat=enc.leveling.Catalog())
+        src = e.detail('spell', 2153, faction='H')['recipeSource']
+        npc = next(n for n in src['trainers'] if n['id'] == 223)
+        self.assertEqual(npc['zone'], '幽暗城')
+        self.assertEqual(npc['prices']['5'], 50)
+        self.assertEqual(npc['prices']['6'], 45)
+        self.assertEqual(src['trainingPrices'], [45, 50])
+        row = e.browse('spells', {'q': '2153', 'skind': 'recipe'}, faction='H')['rows'][0]
+        self.assertEqual(row['learning']['trainingPrices'], src['trainingPrices'])
+        self.assertEqual(row['learning']['npc'], src['trainers'][0]['name'])
+        self.assertEqual(row['prof'], '制皮')
+        self.assertEqual(row['skill'], 15)
+
     @unittest.skipUnless(enc.LOOT_TOKENS.is_file(), 'Loot token catalog unavailable')
     def test_item_token_exchanges_include_all_specs_and_reverse_links(self):
         e = enc.Encyclopedia()

@@ -607,10 +607,13 @@ class Terminal:
             if path == '/api/db/overview':
                 return dict(enc.overview(book), dungeonClasses=self.halls().gear_meta()['classes'],
                             dungeonStages=[dict(id=s['id'], name=s['short']) for s in halls.STAGES])
-            if path == '/api/db/t05':
+            if params.get('type') == 'spell' or params.get('tab') == 'spells' or path == '/api/db/t05':
                 qfac = params.get('fac', '').strip().upper()
                 if qfac in ('A', 'H'):
                     fac = qfac
+                elif fac not in ('A', 'H'):
+                    fac = 'H'
+            if path == '/api/db/t05':
                 return enc.t05_guide(book=book, vendors=self.vendors, faction=fac)
             if path == '/api/db/search':
                 return enc.search(params.get('q', ''), book, limit=int(params.get('limit', 8)))
@@ -620,7 +623,7 @@ class Terminal:
                 matches = self.halls().dungeon_matches(params.get('dclass', ''), params.get('dspec', ''),
                                                         params.get('dtop', ''))
             if path == '/api/db/list':
-                return enc.browse(params.get('tab', 'items'), params, book, dungeon_matches=matches)
+                return enc.browse(params.get('tab', 'items'), params, book, dungeon_matches=matches, faction=fac)
             if path == '/api/db/detail':
                 try:
                     fee_val = float(params.get('fee', engine.DEFAULTS['fee']))

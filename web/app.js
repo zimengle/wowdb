@@ -82,22 +82,56 @@ function easeColor(ease){
   if(ease.includes('限量')||ease.includes('声望')||ease.includes('兑换')||ease.includes('现货少')||ease.includes('跨专业'))return '#edbb70';
   return '#ef9c8e';
 }
-function npcPlace(n){
+function learningLink(type,id,name,db){
+  return db&&id?`<button class="plain" data-db-open="${type}:${id}">${esc(name)}</button>`:esc(name);
+}
+function npcPlace(n,db=false){
   const loc=[n.zone,n.coord].filter(Boolean).join(' ');
-  return esc(n.name)+(n.tag?'<small>（'+esc(n.tag)+'）</small>':'')+(loc?'<br><small>'+esc(loc)+'</small>':'');
+  return learningLink('npc',n.id,n.name,db)+(n.tag?'<small>（'+esc(n.tag)+'）</small>':'')+'<br><small>'+esc(loc||'地点未收录')+'</small>';
+}
+function learningQuest(q,db){
+  const title=learningLink('quest',q.id,q.name,db&&!q.missing);
+  const npc=q.npc?learningLink('npc',q.npcId,q.npc,db):'';
+  const loc=[npc,esc(q.zone),esc(q.coord)].filter(Boolean).join(' · ');
+  return line(`<b>${title}</b><br><small>${loc||'接取地点未收录'}</small>`,q.minLevel?'≥'+q.minLevel+' 级':'任务');
+}
+function trainingPrice(src){
+  if(src.trainingCost!=null)return src.trainingCost===0?'免费':exact(src.trainingCost);
+  const prices=src.trainingPrices||[];
+  if(prices.length)return (src.referenceOnly?'参考 ':'')+(prices.length===1?exact(prices[0]):exact(prices[0])+' – '+exact(prices[prices.length-1]));
+  return '学费未收录';
+}
+function trainerQuote(n){
+  const names={4:'中立',5:'友善',6:'尊敬',7:'崇敬',8:'崇拜'};
+  const groups=new Map();
+  for(const [standing,cost] of Object.entries(n.prices||{})){
+    if(!groups.has(cost))groups.set(cost,[]);
+    groups.get(cost).push(names[standing]||'其他');
+  }
+  return Array.from(groups,([cost,labels])=>`<small>${labels.join('/')} ${exact(cost)}</small>`).join('<br>');
 }
 function renderRecipeSource(src,p){
   if(!src)return '';
   const tc=hasTimeCost();
   const perRun=tc?p.econProfit:p.profit;
   const rows=[];
+  if(src.kind==='trainer'){
+    const hint=src.referenceOnly?'本阵营暂无报价，参考其他阵营记录':'无限服实录，费用随声望等条件变化';
+    rows.push(line('训练费',`<b>${trainingPrice(src)}</b>`+(src.trainingPrices?.length?`<br><small>${hint}</small>`:'')));
+  }else if(src.kind==='free'){
+    rows.push(line('学习费用','免费'));
+  }else if(src.kind==='unknown'&&!src.ahPrice){
+    rows.push(line('获取费用','价格未收录'));
+  }else if(!src.vendorPrice&&!src.exchange&&!src.ahPrice&&src.kind!=='other'){
+    rows.push(line('获取费用',src.kind==='quest'?'任务获取，无固定售价':'无固定售价'));
+  }
   if(src.itemId){
     const canJump=Boolean(items[src.itemId]&&!items[src.itemId].offAh);
     const nm=src.itemName||('配方 #'+src.itemId);
     const bindTag=src.nonAuctionable||src.bind?'拾取绑定':'可交易';
     rows.push(line('配方图纸',
       `<span class="inline-item">${miniPic(src.itemId,{icon:src.itemIcon,quality:src.itemQuality})}<span>`+
-      (canJump?`<button class="plain" data-item="${src.itemId}">${esc(nm)}</button>`:`<b>${esc(nm)}</b>`)+
+      (p.db?learningLink('item',src.itemId,nm,true):canJump?`<button class="plain" data-item="${src.itemId}">${esc(nm)}</button>`:`<b>${esc(nm)}</b>`)+
       `<small> · ${bindTag} · #${src.itemId}</small></span></span>`));
   }
   if(src.vendorPrice!=null){
@@ -138,7 +172,7 @@ function renderRecipeSource(src,p){
       for(const c of v.currencies||[])costParts.push(c.amount+' × '+c.name);
       for(const c of v.costItems||[])costParts.push(c.count+' × '+c.name);
       const tags=[v.limited?`限量 ${v.maxStock} 本`:'不限量',v.rep||''].filter(Boolean).join(' · ');
-      return line(npcPlace(v),`<b>${esc(costParts.join(' + ')||'免费')}</b><br><small class="${v.limited?'down':'up'}">${esc(tags)}</small>`);
+      return line(npcPlace(v,p.db),`<b>${esc(costParts.join(' + ')||'价格未收录')}</b><br><small class="${v.limited?'down':'up'}">${esc(tags)}</small>`);
     };
     rows.push(`<div class="subhead">出售商人（${vList.length}${src.oppVendors?' · 另 '+src.oppVendors+' 对立阵营':''}）</div>`);
     rows.push(vList.slice(0,3).map(fmtV).join(''));
@@ -147,16 +181,14 @@ function renderRecipeSource(src,p){
   const tList=src.trainers||[];
   if(tList.length){
     rows.push(`<div class="subhead">专业训练师${src.totalTrainers>tList.length?'（精选 '+tList.length+' / 共 '+src.totalTrainers+' 位）':''}</div>`);
-    rows.push(tList.slice(0,3).map(t=>line(npcPlace(t),t.capital?'<small class="up">主城</small>':'<small>训练师</small>')).join(''));
-    if(tList.length>3)rows.push(`<details><summary>展开其余 ${tList.length-3} 位训练师</summary>${tList.slice(3).map(t=>line(npcPlace(t),t.capital?'<small class="up">主城</small>':'<small>训练师</small>')).join('')}</details>`);
+    const teacher=t=>line(npcPlace(t,p.db),trainerQuote(t)||(t.capital?'<small class="up">主城</small>':'<small>训练师</small>'));
+    rows.push(tList.slice(0,3).map(teacher).join(''));
+    if(tList.length>3)rows.push(`<details><summary>展开其余 ${tList.length-3} 位训练师</summary>${tList.slice(3).map(teacher).join('')}</details>`);
   }
   const qList=src.quests||[];
   if(qList.length){
     rows.push(`<div class="subhead">相关任务</div>`);
-    rows.push(qList.map(q=>{
-      const loc=[q.zone,q.npc,q.coord].filter(Boolean).join(' · ');
-      return line(`<b>${esc(q.name)}</b>`+(loc?'<br><small>'+esc(loc)+'</small>':''),q.minLevel?'≥'+q.minLevel+' 级':'任务');
-    }).join(''));
+    rows.push(qList.map(q=>learningQuest(q,p.db)).join(''));
   }
   const dList=src.drops||[];
   if(dList.length){
@@ -164,7 +196,7 @@ function renderRecipeSource(src,p){
     rows.push(dList.map(d=>{
       const lvl=d.minLevel?(d.maxLevel&&d.maxLevel!==d.minLevel?`${d.minLevel}-${d.maxLevel}级`:`${d.minLevel}级`):'';
       const sub=[d.zone,lvl].filter(Boolean).join(' · ');
-      return line(esc(d.npc)+(sub?'<br><small>'+esc(sub)+'</small>':''),d.rate>0?count(d.rate)+'%':'掉落');
+      return line(learningLink('npc',d.npcId,d.npc,p.db)+(sub?'<br><small>'+esc(sub)+'</small>':''),d.rate>0?count(d.rate)+'%':'掉落');
     }).join(''));
   }
   const eList=src.extras||[];
@@ -709,6 +741,7 @@ function buildHash(){
   }else if(page==='db'){
     if(typeof dbView!=='undefined'&&dbView&&dbId){
       p.set('view',dbView);p.set('id',String(dbId));
+      if(dbView==='spell'&&dbFilters.fac)p.set('fac',dbFilters.fac);
       if(dbView==='dungeon'){
         for(const k of DB_DUNGEON_KEYS)if(dbFilters[k])p.set(k,dbFilters[k]);
         if(dbDngSub==='quests')p.set('dtab','quests');
@@ -825,6 +858,10 @@ function applyHash(initial=false){
         const vid=p.get('id')||'';
         if(['item','quest','npc','object','spell','set','dungeon','faction'].includes(v)&&vid){
           dbView=v;dbId=vid;dbQuery=p.get('q')||'';
+          if(v==='spell'){
+            dbTab='spells';
+            dbFilters=['H','A'].includes(p.get('fac'))?{fac:p.get('fac')}:{};
+          }
           if(v==='dungeon'){
             dbTab='dungeons';
             dbFilters=Object.fromEntries(DB_DUNGEON_KEYS.filter(k=>p.get(k)).map(k=>[k,p.get(k)]));

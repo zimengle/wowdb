@@ -117,6 +117,12 @@ Get-NetTCPConnection -LocalPort 18765 -State Listen | Select-Object LocalAddress
 - 默认可看全团分工。选择职业后可对比全部天赋，选中一个天赋后，切换首领会保留选择。也可以从副本掉落页的「首领攻略」进入。复制地址栏链接可分享当前选项。
 - 技能资料来自本机 DungeonsForever，团队和天赋分工为打法建议。兽穴深处后四场补充了 ForG 的实战资料，页面标有预案提示和对应参考链接。WCL 配点来自 GearInsight_Forever 的首领样本，点击可在天赋大厅查看。缺少样本时保留分工。
 
+### 法术与配方的学习方式
+
+在「数据库 → 法术 / 配方」切换学习阵营，点击技能可查看每阶所需的角色等级、授课 NPC 和坐标。职业任务列出接取人，天赋列出对应天赋树。配方区分专业点数、训练费、商人售价、兑换条件和拍卖行报价。点击 NPC、任务或图纸名称可查看详情。
+
+技能书和专业来源读取本机 DungeonsForever 插件。授课记录来自 [Efficient Games 的无限服数据](https://github.com/JIVESCORP/eg-link-output-wowf/tree/main/data/wowf)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。可用 `python3 build_training.py /path/to/data/wowf` 从各版本目录的 `trainers.json` 重建 `trainer_services.json`。索引按法术、NPC 和声望保留最新版本的实录价格，排除额外天赋折扣。未收录费用不代表免费。
+
 ### 任务地图与 NPC 模型
 
 - 在「数据库」里打开任务，可以查看任务日志、物品奖励和任务链。地图上的感叹号表示接取，问号表示交付，红点表示目标或物品来源。点图例可单独查看一种来源，再点一次恢复全部。切换区域可查看异地目标，展开坐标并点击可定位。

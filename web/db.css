@@ -373,3 +373,10 @@ nav{gap:clamp(8px,1.45vw,26px)}
   .db-boss-items{grid-template-columns:1fr}
   .t05-class-grid{grid-template-columns:1fr 1fr}
 }
+
+.db-table .db-learn-col{text-align:left}
+.db-learn-preview{white-space:normal;min-width:145px;max-width:250px;line-height:1.5;overflow-wrap:anywhere}
+.db-learn-preview small{display:block}
+.db-learn-side select{min-width:88px}
+.db-pane .line>span{min-width:0;overflow-wrap:anywhere}
+.db-pane .line>span .plain{white-space:normal}

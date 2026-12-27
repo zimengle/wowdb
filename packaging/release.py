@@ -20,7 +20,7 @@ FILES = (
     + [f'vendor/wowdb/backend/{name}.py' for name in BACKEND]
     + [f'web/{name}.{ext}' for name in PAGES for ext in ('css', 'js')]
     + ['web/app.js', 'web/wow3d.js', 'web/index.html', 'web/style.css', 'web/logo.svg',
-       'npc_displays.json', 'addon/GoldveinSync/GoldveinSync.lua', 'addon/GoldveinSync/GoldveinSync.toc',
+       'trainer_services.json', 'npc_displays.json', 'addon/GoldveinSync/GoldveinSync.lua', 'addon/GoldveinSync/GoldveinSync.toc',
        'addon/GoldveinTips/GoldveinTips.lua', 'addon/GoldveinTips/GoldveinTips.toc',
        'addon/ForeverAH/ForeverAH.lua', 'addon/ForeverAH/ForeverAH.toc',
        'addon/ForeverAH/Snapshot.lua', 'addon/ForeverAH/Panel.lua']

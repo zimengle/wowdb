@@ -411,7 +411,7 @@ async function loadDbContent(keepDungeon = false) {
   if (dbView && dbId) {
     if (!keepDungeon) body.innerHTML = `<div class="box">${empty('正在读取详情…')}</div>`;
     try {
-      const res = await api('db/detail', dbApiArgs({ type: dbView, id: dbId, ...(dbView === 'dungeon' ? dbFilters : {}) }));
+      const res = await api('db/detail', dbApiArgs({ type: dbView, id: dbId, ...(dbView === 'dungeon' ? dbFilters : dbView === 'spell' && dbFilters.fac ? {fac: dbFilters.fac} : {}) }));
       if (tok !== dbTok || page !== 'db') return;
       try { await legacyRaidExchanges(res); } catch (err) { console.warn('无法读取团本兑换信息', err); }
       if (tok !== dbTok || page !== 'db') return;
@@ -681,6 +681,7 @@ function renderDbFilters(tab) {
   }
   if (tab === 'spells') {
     return `<div class="db-filters">
+      <label>学习阵营<select data-dbf="fac">${opt('', '默认阵营', !f.fac)}${opt('H', '部落', f.fac === 'H')}${opt('A', '联盟', f.fac === 'A')}</select></label>
       ${selOpt('skind', '类别', [['recipe', '专业制作配方'], ['class', '职业技能书']], f.skind)}
       ${selOpt('prof', '专业', (fc.profs || []).map(p => [p, p]), f.prof)}
       ${selOpt('classTag', '职业', fc.classTags || [], f.classTag)}
@@ -856,12 +857,13 @@ function renderDbList(res) {
       </tr>`).join('')}</tbody></table></div>`;
   } else if (tab === 'spells') {
     mainHtml = `<div class="tablewrap"><table class="db-table"><thead><tr>
-      <th>法术 / 配方名称</th><th>归属</th><th>技能 / 等级</th><th>成品 / 说明</th>
+      <th>法术 / 配方名称</th><th>归属</th><th>学习要求</th><th class="db-learn-col">学习地点 / 费用</th><th class="db-learn-col">成品 / 说明</th>
     </tr></thead><tbody>${rows.map(r => `
       <tr tabindex="0" data-db-open="spell:${r.id}">
         <td><div class="item">${r.crafted ? dbIcon(r.crafted, true, { spell: r.id }) : ''}<div><div class="name">${esc(r.name)}${r.subtext ? ' <small>(' + esc(r.subtext) + ')</small>' : ''}</div><small>#${r.id}</small></div></div></td>
         <td>${r.isRecipe ? badge(r.prof || '制作配方', '#f3be70') : r.isClassSpell ? badge(r.className + (r.classTab ? '·' + r.classTab : ''), '#6ad4e8') : '<span class="muted">法术</span>'}</td>
-        <td class="num">${r.skill ? '技能 ' + r.skill : r.learnLv ? r.learnLv + ' 级' : '—'}</td>
+        <td class="num">${[r.skill ? '技能 ' + r.skill : '', r.learnLv ? (r.learning?.estimated ? '最早 ' : '') + r.learnLv + ' 级' : ''].filter(Boolean).join('<br>') || '—'}</td>
+        <td class="db-learn-col">${dbLearnPreview(r)}</td>
         <td style="text-align:left;max-width:360px;overflow:hidden;text-overflow:ellipsis"><small>${r.crafted ? `成品：${esc(r.crafted.name)}` : esc(r.desc || '—')}</small></td>
       </tr>`).join('')}</tbody></table></div>`;
   } else if (tab === 'sets') {
@@ -914,6 +916,7 @@ function renderDbDetail(res) {
 
   if (['quest', 'npc', 'object'].includes(t)) bindAtlas(res);
   if (t === 'npc') bindCreature(res.npc);
+  if (t === 'spell') wireDbFilters();
   if (t === 'dungeon') {
     wireDbFilters();
     $('dbBody').querySelectorAll('[data-dng-sub]').forEach(b => {
@@ -1278,6 +1281,50 @@ function renderObjectDetail(d) {
   </div>`;
 }
 
+function dbLearnPreview(r) {
+  const s = r.learning;
+  if (!s) return r.isRecipe ? '来源未收录' : '—';
+  if (s.kind === 'shared') return `<div class="db-learn-preview">各职业训练师<small>${esc(s.requirements.join(' · '))}</small></div>`;
+  const label = s.label || ({ trainer: s.observed ? '职业训练师' : '职业训练师参考', quest: '职业任务', portal: '传送门训练师',
+    talent: s.tree + '天赋', talentRank: '天赋进阶', initial: '初始技能' })[s.kind];
+  let price = '';
+  if (s.kind === 'free') price = '免费';
+  else if (s.kind === 'trainer' && s.label) price = trainingPrice(s);
+  else if (s.vendorPrice != null) price = exact(s.vendorPrice);
+  else if (s.exchange) price = s.exchange;
+  else if (s.ahPrice != null) price = '拍卖行 ' + exact(s.ahPrice);
+  const place = [s.place, s.npc].filter(Boolean).join(' · ');
+  return `<div class="db-learn-preview">${esc(label)}${price ? ' · ' + esc(price) : ''}
+    ${place ? `<small>${esc(place)}</small>` : ''}</div>`;
+}
+
+function dbClassLearning(sp, src) {
+  const trainers = src.trainers || [];
+  const teacher = n => line(npcPlace(n, true), trainerQuote(n) || dbFacBadge(n.faction));
+  if (src.kind === 'shared') {
+    return `<section class="db-section"><h3>按职业学习</h3>${src.classes.map(c => `
+      <div class="subhead">${esc(c.name)} · ${c.level} 级</div>
+      ${c.trainers.map(teacher).join('') || note('当前阵营未收录对应授课记录。')}`).join('')}</section>`;
+  }
+  const talent = src.kind === 'talent' || src.kind === 'talentRank';
+  const showTrainers = ['trainer', 'portal', 'talentRank'].includes(src.kind);
+  const quest = src.kind === 'quest';
+  return `<section class="db-section"><h3>技能学习</h3>
+    ${line('角色等级', sp.learnLv ? (src.estimated ? '最早 ' : '') + sp.learnLv + ' 级' : '等级未收录')}
+    ${src.races ? line('适用种族', esc(src.races)) : ''}
+    ${talent ? line('天赋要求', esc(src.tree) + (src.tier ? ' · 第 ' + src.tier + ' 层' : '')) : ''}
+    ${src.kind === 'talent' ? note('在天赋树中投入天赋点解锁。' + (src.estimated ? '最早等级按天赋层数推算。' : '')) : ''}
+    ${src.kind === 'talentRank' ? note('先解锁对应天赋，再向职业训练师查询后续等级。') : ''}
+    ${src.kind === 'initial' ? note('初始技能，先检查角色的技能书。') : ''}
+    ${quest ? '<div class="subhead">职业任务 · 接取地点</div>' +
+      (src.quests.map(q => learningQuest(q, true)).join('') || note('当前阵营未收录对应任务。')) : ''}
+    ${showTrainers ? `<div class="subhead">${src.kind === 'portal' ? '传送门训练师' : esc(sp.className) + '训练师'}</div>
+      ${trainers.slice(0, 3).map(teacher).join('') || note('当前阵营未收录对应训练师。')}
+      ${trainers.length > 3 ? `<details><summary>其余 ${trainers.length - 3} 位训练师</summary>${trainers.slice(3).map(teacher).join('')}</details>` : ''}
+      ${src.observed ? '<p class="muted">无限服授课记录，价格按声望列出。</p>' : src.kind !== 'portal' && trainers.length ? '<p class="muted">未收录本阶授课记录。以上为职业训练师，部分只教授低阶技能。</p>' : ''}` : ''}
+  </section>`;
+}
+
 function renderSpellDetail(d) {
   const sp = d.spell;
   return `<div class="db-detail-grid">
@@ -1288,7 +1335,7 @@ function renderSpellDetail(d) {
           ${sp.isRecipe ? badge(sp.prof || '制作配方', '#f3be70') : ''}
           ${sp.skill ? badge('需技能 ' + sp.skill, '#52d9af') : ''}
           ${sp.isClassSpell ? badge(sp.className + (sp.classTab ? ' · ' + sp.classTab : ''), '#6ad4e8') : ''}
-          ${sp.learnLv ? badge(sp.learnLv + ' 级学习', '#edbb70') : ''}
+          ${sp.learnLv ? badge((d.classSource?.estimated ? '最早 ' : '') + sp.learnLv + ' 级学习', '#edbb70') : ''}
         </div>
       </div></div>
       ${sp.description ? `<div class="db-desc">${esc(sp.description)}</div>` : ''}
@@ -1315,19 +1362,21 @@ function renderSpellDetail(d) {
         }).join('')}</div></div>` : ''}
       ${sp.ranks?.length ? `<div class="db-section"><h3>技能等级一览</h3>
         <div class="tablewrap"><table><thead><tr><th>等级</th><th>学习所需角色等级</th><th>法术 ID</th></tr></thead><tbody>
-        ${sp.ranks.map(([rk, lv, id]) => `<tr><td>等级 ${rk}</td><td class="num">${lv} 级</td><td class="num"><button class="plain" data-db-open="spell:${id}">#${id}</button></td></tr>`).join('')}
+        ${sp.ranks.map(([rk, lv, id]) => `<tr><td>${rk ? '等级 ' + rk : '—'}</td><td class="num">${lv ? lv + ' 级' : '未收录'}</td><td class="num">${id === sp.id ? `<b class="up">当前 #${id}</b>` : `<button class="plain" data-db-open="spell:${id}">#${id}</button>`}</td></tr>`).join('')}
         </tbody></table></div></div>` : ''}
     </section>
     <aside class="box db-pane">
-      ${dbRenderCraftSidebar(d.craftEcon)}
-      ${d.recipeSource ? renderRecipeSource(d.recipeSource, { profit: d.craftEcon?.profit || 0, econProfit: d.craftEcon?.profit || 0 }) : `
-        <div class="db-section"><h3>法术速览</h3>
+      ${(sp.isRecipe || sp.isClassSpell) && d.classSource?.kind !== 'portal' ? `<div class="split db-learn-side"><b>学习阵营</b>
+        <select data-dbf="fac" aria-label="学习阵营">${opt('H', '部落', d.faction === 'H')}${opt('A', '联盟', d.faction === 'A')}</select></div>` : ''}
+      ${d.classSource && !(d.classSource.kind === 'trainer' && d.recipeSource?.kind === 'trainer') ? dbClassLearning(sp, d.classSource) : ''}
+      ${d.recipeSource ? renderRecipeSource(d.recipeSource, { db: true, profit: d.craftEcon?.profit || 0, econProfit: d.craftEcon?.profit || 0 }) : ''}
+      ${!d.classSource && !d.recipeSource ? `<div class="db-section"><h3>${sp.isRecipe ? '配方获取与学习' : '法术速览'}</h3>
           ${line('法术 ID', '#' + sp.id)}
           ${sp.prof ? line('所属专业', esc(sp.prof)) : ''}
           ${sp.skill ? line('学习点数', sp.skill) : ''}
-          ${sp.className ? line('职业 / 系别', esc(sp.className + (sp.classTab ? ' · ' + sp.classTab : ''))) : ''}
-          ${sp.learnLv ? line('学习等级', sp.learnLv + ' 级') : ''}
-        </div>`}
+          ${sp.isRecipe ? note('学习地点和费用暂未收录。') : ''}
+        </div>` : ''}
+      ${dbRenderCraftSidebar(d.craftEcon)}
     </aside>
   </div>`;
 }
