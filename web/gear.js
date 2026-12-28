@@ -1,6 +1,6 @@
 'use strict';
 
-const GH_STAGES = ['p1', 'pre', 'lv50', 'lv40', 'lv30', 'lv20'];
+const GH_STAGES = ['p1', 'pre', 'pvp', 'pvp_h', 'lv50', 'lv40', 'lv30', 'lv20'];
 function ghLoadPref() {
   const s = typeof stored === 'function' ? stored('gearState', null) : null;
   return s && typeof s === 'object' ? s : {};
@@ -117,6 +117,11 @@ function ghEncodeGigp1(cls, spec, loadout, name = '') {
   return `${head}.${ghDjb24(head)}`;
 }
 
+function ghDefaultPlanName() {
+  const stage = ghMeta?.stages.find(s => s.id === ghStage);
+  return `${ghData?.className || ghCls}${ghData?.specName || ghSpec}·${stage?.faction ? stage.short : '自定义配装'}`;
+}
+
 function ghExportJsonObj() {
   const slotsObj = {};
   for (const sk of GH_GIGP_SLOTS) {
@@ -136,8 +141,8 @@ function ghExportJsonObj() {
     cls: ghCls,
     spec: ghSpec,
     stage: ghStage,
-    name: ghCustomName || `${ghData?.className || ghCls}${ghData?.specName || ghSpec}·自定义配装`,
-    gigp1: ghEncodeGigp1(ghCls, ghSpec, ghCustom, ghCustomName || `${ghData?.className || ''}${ghData?.specName || ''}`),
+    name: ghCustomName || ghDefaultPlanName(),
+    gigp1: ghEncodeGigp1(ghCls, ghSpec, ghCustom, ghCustomName || ghDefaultPlanName()),
     slots: slotsObj,
   };
 }
@@ -311,8 +316,9 @@ function renderGearShell(cObj) {
       <div class="gh-specs">
         ${cObj.specs.map(s => `<button class="gh-spec-btn ${s.id === ghSpec ? 'active' : ''}" data-gh-spec="${s.id}">${esc(s.name)}<span class="gh-role-tag">${GH_ROLE_ZH[s.role] || ''}</span></button>`).join('')}
         <button class="plain" data-gh-to-talents="1" style="margin-left:6px;font-size:12.5px">查看该专精天赋 ${icon('go')}</button>
+        ${stgObj.faction ? `<button class="plain" data-gh-act="pvpSets">查看 PvP 军装 ${icon('go')}</button>` : `
         <button class="plain" data-gh-act="dungeons">查看适合副本 ${icon('go')}</button>
-        <button class="plain" data-gh-act="supplies">团本物资 ${icon('go')}</button>
+        <button class="plain" data-gh-act="supplies">团本物资 ${icon('go')}</button>`}
       </div>
       <div class="gh-stages">
         ${ghMeta.stages.map(st => `<button class="gh-stg-btn ${st.id === ghStage ? 'active' : ''}" data-gh-stage="${st.id}" title="${esc(st.desc)}">${esc(st.short)}</button>`).join('')}
@@ -323,7 +329,7 @@ function renderGearShell(cObj) {
       <button class="${ghViewMode === 'builder' ? 'gold' : ''}" data-gh-mode="builder">3D 角色试衣间 & 部位 Top 10</button>
       <button class="${ghViewMode === 'matrix' ? 'gold' : ''}" data-gh-mode="matrix">全 17 部位前 10 一览</button>
       <span style="flex:1"></span>
-      <button data-gh-act="fillBis">一键填充当前 BiS #1</button>
+      <button data-gh-act="fillBis">${stgObj.faction ? '一键填充 PvP 推荐' : '一键填充当前 BiS #1'}</button>
       <button data-gh-act="clear">清空</button>
       <button data-gh-act="save">保存配装</button>
       <button class="gold" data-gh-act="export">${icon('copy')} 导出配装</button>
@@ -424,7 +430,7 @@ function renderGearSourcePills(it) {
 function renderRankCard(it, slotKey, isEq, compact = false) {
   const rk = it.rank || 0;
   const rkCls = rk === 1 ? 'r1' : rk === 2 ? 'r2' : rk === 3 ? 'r3' : '';
-  const tagCol = it.rankTag === 'BiS精选' ? '#edbb70' : it.rankTag?.includes('团本') ? '#c985ff' : it.rankTag === '阶段精选' ? '#52d9af' : '#8da2be';
+  const tagCol = it.sources?.[0]?.kind === 'pvp' ? '#f18c84' : it.rankTag === 'BiS精选' ? '#edbb70' : it.rankTag?.includes('团本') ? '#c985ff' : it.rankTag === '阶段精选' ? '#52d9af' : '#8da2be';
   const brief = ghItemStatBrief(it);
   const eff0 = it.effects?.[0] ? `${it.effects[0][0]}：${it.effects[0][1]}` : '';
   return `<div class="gh-rank-card ${isEq ? 'equipped' : ''}">
@@ -648,7 +654,7 @@ function renderGearBody(update3d = false) {
 }
 
 function ghOpenExportDialog() {
-  const defaultNm = ghCustomName || `${ghData?.className || ''}${ghData?.specName || ''}·自定义配装`;
+  const defaultNm = ghCustomName || ghDefaultPlanName();
   const gigp = ghEncodeGigp1(ghCls, ghSpec, ghCustom, defaultNm);
   const jsonStr = JSON.stringify(ghExportJsonObj(), null, 2);
   $('popup').innerHTML = `<div class="pophead"><h3>导出自定义配装</h3><button class="iconbutton" data-action="close">${icon('close')}</button></div>
@@ -761,7 +767,7 @@ async function ghApplyImportedText(raw) {
 }
 
 function ghSaveCurrentPlan() {
-  const def = ghCustomName || `${ghData?.className || ''}${ghData?.specName || ''}·自定义配装`;
+  const def = ghCustomName || ghDefaultPlanName();
   dialog('保存自定义配装方案', `
     <p>保存到本机 SQLite 偏好设置，跨设备访问自动同步。</p>
     <form id="gh-save-form"><div class="formgrid">
@@ -922,6 +928,10 @@ document.addEventListener('click', async e => {
     if (typeof openTalentHall === 'function') openTalentHall(ghCls, ghSpec);
     return;
   }
+  if (d.ghAct === 'pvpSets') {
+    location.hash = 'db?' + new URLSearchParams({tab:'sets', setCat:'pvp', classTag:ghCls});
+    return;
+  }
   if (d.ghAct === 'supplies') {
     location.hash = 'db?' + new URLSearchParams({tab:'supplies', dclass:ghCls, dspec:ghSpec});
     return;
@@ -952,7 +962,7 @@ document.addEventListener('click', async e => {
     ghCustomName = '';
     ghActiveSavedId = '';
     renderGearBody(true);
-    toast('已一键穿满当前阶段推荐 BiS #1');
+    toast(`已填充 ${Object.keys(ghCustom).length} 个部位的推荐装备`);
     return;
   }
   if (d.ghAct === 'clear') {

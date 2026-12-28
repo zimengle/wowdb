@@ -27,8 +27,11 @@ import market
 from paths import BASE, CLIENT, ROOT
 
 HALLS_CACHE = BASE / 'data' / 'wow_halls.json'
-HALLS_SCHEMA_VER = 7
+HALLS_SCHEMA_VER = 8
 ADDONS = CLIENT / 'Interface' / 'AddOns'
+PVP_DIR = ADDONS / 'DungeonsForeverPvP' / 'Core'
+PVP_SETS = PVP_DIR / 'Data' / 'Data_PvPSets.lua'
+PVP_RANKS = PVP_DIR / 'Data' / 'Data_PvPRanks.lua'
 
 # Exact 17-slot order matching GearInsight_Forever_GearPlan (GIGP1)
 GIGP_SLOTS = [
@@ -70,6 +73,14 @@ STAGES = [
          desc='15–22 级阶段精选：死亡矿井、哀嚎洞穴、影牙城堡与黑暗深渊'),
 ]
 STAGE_IDS = [s['id'] for s in STAGES]
+
+# Faction rewards are Gear Hall choices, not dungeon or character upgrade rankings.
+PVP_STAGES = [
+    dict(id=key, faction=side, name=f'60级 PvP · {name}', short=f'PvP {name}', lv=60,
+         desc='优先本专精军装和军衔奖励，再按专精属性与耐力推荐战场声望装备。没有对应奖励的部位留空，可从全库补选。')
+    for key, side, name in [('pvp', 'A', '联盟'), ('pvp_h', 'H', '部落')]
+]
+GEAR_STAGES = STAGES[:2] + PVP_STAGES + STAGES[2:]
 
 CLASS_DEFS = [
     dict(id='WARRIOR', gi='Warrior', slug='warrior', name='战士', color='#c69b6d', bit=1,
@@ -939,7 +950,7 @@ def _item_eligible(item: dict, cdef: dict, sdef: dict, slot: str, stage: str,
             return False
     elif slot == 'off':
         style = sdef['style']
-        if stage == 'dungeon' and style == '2h':
+        if stage in ('dungeon', 'pvp') and style == '2h':
             return False
         if style == 'shield':
             if not (cls_id == 4 and sub_id == 6):
@@ -973,7 +984,11 @@ def _item_eligible(item: dict, cdef: dict, sdef: dict, slot: str, stage: str,
     ilvl = item['ilvl']
     req = item['req_lv']
     is_raid_drop = (iid in raid_item_ids) or any(kw in item['gear_src'] for kw in RAID_SRC_KW)
-    if stage == 'p1':
+    if stage == 'pvp':
+        # The rank 2 control-break trinket has item level 1.
+        if req > 60 or (ilvl < 60 and slot != 'trinket'):
+            return False
+    elif stage == 'p1':
         if ilvl < 45 and slot not in ('trinket', 'ranged'):
             return False
         if req > 60 or ilvl > 85:
@@ -1008,6 +1023,120 @@ def _item_eligible(item: dict, cdef: dict, sdef: dict, slot: str, stage: str,
     if stage in ('p1', 'pre') and not (item['has_src'] or item['gear_src'] or item['quality'] >= 3):
         return False
     return True
+
+
+def _pvp_slots(candidates, gear, df, set_locks, cdef, spec, weights, item_stats):
+    w = dict(weights.get(cdef['id'], {}).get(spec['sg'], {}))
+    w['sta'] = max(1.0, w.get('sta', 0))
+    pools = defaultdict(list)
+    for iid, (priority, tag) in candidates.items():
+        it = gear.get(iid)
+        if not it:
+            continue
+        for slot, types in SLOT_INV_TYPES.items():
+            if slot in POOL_SLOT or it['inv_type'] not in types:
+                continue
+            # The PvE BiS blocklist excludes entire epic military sets.
+            if not _item_eligible(it, cdef, spec, slot, 'pvp', df['gear_cls'],
+                                  set_locks, set(), df['unavail_ids'], set()):
+                continue
+            fallback = item_stats.get(iid)
+            if (priority == 2 and slot != 'trinket') or (slot in ('main', 'off') and it['inv_type'] != 14):
+                if not _loot_reason(it, spec, w, fallback):
+                    continue
+            score = _score_item_for_spec(it, w, fallback, cdef, spec, slot)
+            # Prefer the faster off-hand when military weapons have identical stats.
+            delay = it['delay_ms'] if slot == 'off' and spec['style'] == 'dw' else 0
+            pools[slot].append((priority, -score, -it['ilvl'], delay, iid, tag))
+    result = {}
+    for slot, rows in pools.items():
+        # Several battleground trinkets have a separate ID for each level bracket.
+        best = {}
+        for _, sc, _, _, iid, tag in sorted(rows):
+            best.setdefault(gear[iid]['name'], [iid, tag, -sc])
+        result[slot] = list(best.values())[:10]
+    return result
+
+
+def _pvp_index(con, gear, df, set_locks, weights, item_stats):
+    """Rank only rewards listed for this faction in DungeonsForeverPvP."""
+    sets = enc._parse_lua_var(PVP_SETS, 'ns.PvPSetData =')
+    ranks = enc._parse_lua_var(PVP_RANKS, 'ns.PvPRankData =')
+    blue_cost = enc._parse_lua_var(PVP_DIR / 'PvPUI.lua', 'PV.BLUE_COST =')
+    marks = {m['slot']: m for m in leveling._as_list(ranks.get('marks'))}
+    rewards = {(s['class'], s['spec']): s for s in leveling._as_list(sets.get('sets'))}
+    # Protection paladins share the physical plate set. Both feral forms share a set.
+    specs = {
+        'PALADIN': dict(Holy='holy', Protection='retri', Retribution='retri'),
+        'PRIEST': dict(Discipline='holydisc', Holy='holydisc', Shadow='shadow'),
+        'SHAMAN': dict(Elemental='ele', Enhancement='enhance', Restoration='resto'),
+        'DRUID': dict(Balance='balance', Feral='feral', Guardian='feral', Restoration='resto'),
+    }
+    battlegrounds = dict(ab='阿拉希盆地', wsg='战歌峡谷', av='奥特兰克山谷', spear='暗矛群岛')
+    standings = dict(friendly='友善', honored='尊敬', revered='崇敬', exalted='崇拜')
+    sources, index = {}, {}
+
+    mark_names = {}
+
+    def item_name(iid):
+        if iid not in mark_names:
+            row = con.execute('SELECT name FROM items WHERE id=?', (iid,)).fetchone()
+            mark_names[iid] = row[0] if row else f'物品 #{iid}'
+        return mark_names[iid]
+
+    def cost(honor=0, mark=0, markN=0):
+        text = f'{honor} 荣誉' if honor else ''
+        if mark and markN:
+            text += f' + {markN} 枚{item_name(mark)}'
+        return text
+
+    def suit_source(iid, tier):
+        slot = next((k for k, types in SLOT_INV_TYPES.items() if gear[iid]['inv_type'] in types), '')
+        if tier == 'blue':
+            return cost(*blue_cost[slot]) if slot in blue_cost else '荣誉兑换'
+        if slot in marks:
+            mark = marks[slot]
+            base = '同部位精良军装 + ' if tier == 'epic' else ''
+            return f"军衔 R{mark['rank']} · {base}{item_name(mark['id'])}"
+        return 'PvP 军需官'
+
+    for stage in PVP_STAGES:
+        side = stage['faction']
+        common = {}
+        for rank, row in (ranks.get('ranks') or {}).items():
+            for iid in row.get(side.lower(), []):
+                if iid in gear:
+                    common[iid] = (0, f'军衔 R{rank}')
+                    price = ranks.get('costs', {}).get(iid, {})
+                    fee = cost(price.get('honor'), price.get('mark'), price.get('markN'))
+                    sources[iid] = f'军衔 R{rank}' + (' · ' + fee if fee else '')
+        for bg, label in battlegrounds.items():
+            tiers = sets.get('spear', {}) if bg == 'spear' else sets.get('battle', {}).get(bg, {})
+            for tier, row in tiers.items():
+                for iid in row.get(side, []):
+                    if iid in gear:
+                        common[iid] = (2, '战场声望')
+                        sources[iid] = f'{label} · {standings.get(tier, tier)}'
+
+        suits = {}
+        for key, suit in rewards.items():
+            pieces = suits[key] = {}
+            for tier, priority, tag in [('epic', 0, '史诗军装'), ('blue', 1, '荣誉军装'), ('extra', 0, '军衔散件')]:
+                ids = suit.get(tier, {}).get(side, {})
+                for iid in ids.values() if tier == 'extra' else ids:
+                    if iid in gear:
+                        pieces[iid] = (priority, tag)
+                        sources[iid] = suit_source(iid, tier)
+        stage_index = index[stage['id']] = {}
+        for cid, definitions in SPEC_DEFS.items():
+            stage_index[cid] = {}
+            for spec in definitions:
+                sid = spec['id']
+                group = specs.get(cid, {}).get(sid, 'all')
+                candidates = common | suits.get((cid, group), {})
+                stage_index[cid][sid] = _pvp_slots(
+                    candidates, gear, df, set_locks, CLASS_BY_ID[cid], spec, weights, item_stats)
+    return index, sources
 
 
 _LOOT_STATS = {
@@ -1414,7 +1543,7 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
                 for iid in json.loads(r['item_ids_json'] or '[]'):
                     raid_item_ids.add(int(iid))
         for r in con.execute("""SELECT id, name, quality, ilvl, req_lv, class_id, subclass_id, inv_type,
-                                       stats_json, armor, dps, effects_json, set_id, gear_src,
+                                       stats_json, armor, dps, delay_ms, effects_json, set_id, gear_src,
                                        has_drops, has_vendors, has_quests, has_craft
                                 FROM items WHERE is_gear=1"""):
             effs = json.loads(r['effects_json'] or '[]')
@@ -1424,13 +1553,14 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
                 class_id=int(r['class_id']), subclass_id=int(r['subclass_id']),
                 inv_type=int(r['inv_type']),
                 stats=json.loads(r['stats_json'] or '[]'),
-                armor=int(r['armor']), dps=float(r['dps']),
+                armor=int(r['armor']), dps=float(r['dps']), delay_ms=int(r['delay_ms']),
                 effects=effs, eff_stats=_parse_effect_stats(effs),
                 set_id=int(r['set_id']), gear_src=r['gear_src'] or '',
                 has_src=bool(r['has_drops'] or r['has_vendors'] or r['has_quests'] or r['has_craft']),
             )
             gear_items.append(it)
             gear_by_id[it['id']] = it
+        pvp_bis, pvp_sources = _pvp_index(con, gear_by_id, df, set_class_lock, sg_weights, sg_item_st)
 
     # Pre-bucket gear items by pool slot for instant Top-10 computation
     items_by_pool: dict[str, list[dict]] = defaultdict(list)
@@ -1560,6 +1690,8 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
         builtAt=int(time.time()),
         buildSec=round(time.time() - t0, 2),
         gearBis=gear_bis,
+        pvpBis=pvp_bis,
+        pvpSources=pvp_sources,
         dungeonLoot=_dungeon_gear_index(targets, tokens, items_by_pool, loot_ranks, sg_weights,
                                         sg_item_st, df, set_class_lock, set_specs, raid_item_ids),
         enchantsBySpec={c: dict(s) for c, s in gi_ench_spec.items()},
@@ -1596,8 +1728,9 @@ class Halls:
         with self._lock:
             if self._data is not None:
                 return self._data
-            need_build = not self.path.is_file() or (
-                enc.DB.is_file() and enc.DB.stat().st_mtime_ns > self.path.stat().st_mtime_ns)
+            need_build = not self.path.is_file() or any(
+                p.is_file() and p.stat().st_mtime_ns > self.path.stat().st_mtime_ns
+                for p in (enc.DB, PVP_SETS, PVP_RANKS, PVP_DIR / 'PvPUI.lua'))
             data = None
             if not need_build:
                 try:
@@ -1626,7 +1759,7 @@ class Halls:
                           specs=[dict(id=s['id'], name=s['name'], role=s['role'], style=s['style'])
                                  for s in SPEC_DEFS[c['id']]])
                      for c in CLASS_DEFS],
-            stages=STAGES,
+            stages=GEAR_STAGES,
             slots=[dict(id=s, name=SLOT_LABELS[s]) for s in DISPLAY_SLOTS],
             gigpOrder=GIGP_SLOTS,
         )
@@ -1819,15 +1952,25 @@ class Halls:
         valid_specs = {s['id']: s for s in SPEC_DEFS[cls_u]}
         spec_id = spec if spec in valid_specs else SPEC_DEFS[cls_u][0]['id']
         sdef = valid_specs[spec_id]
-        if stage not in STAGE_IDS:
-            stage = 'p1'
-
-        raw_slots = d['gearBis'][cls_u][spec_id][stage]
+        stage_info = next((s for s in GEAR_STAGES if s['id'] == stage), GEAR_STAGES[0])
+        stage = stage_info['id']
+        if 'faction' in stage_info:
+            raw_slots = d['pvpBis'][stage][cls_u][spec_id]
+            if not raw_slots:
+                raise ValueError('缺少 PvP 推荐数据，请检查本机 DungeonsForeverPvP 插件')
+        else:
+            raw_slots = d['gearBis'][cls_u][spec_id][stage]
         all_iids = []
         for entries in raw_slots.values():
             for ent in entries:
                 all_iids.append(int(ent[0]))
         imap, sets_info = self._enrich_items(all_iids, book)
+        if 'faction' in stage_info:
+            for iid, it in imap.items():
+                hint = d['pvpSources'].get(str(iid))
+                if hint:
+                    src = dict(kind='pvp', tag='PvP', text=hint, linkType='item', linkId=iid)
+                    it['sources'] = [src] + [s for s in it['sources'] if s['kind'] != 'src']
 
         # Build 17-slot Top 10 response + default BiS loadout
         slots_out: dict[str, list[dict]] = {}
@@ -1896,7 +2039,7 @@ class Halls:
 
         default_code = encode_gigp1(
             cls_u, spec_id, default_loadout,
-            f"{CLASS_BY_ID[cls_u]['name']}{sdef['name']}·{next(s['short'] for s in STAGES if s['id'] == stage)}",
+            f"{CLASS_BY_ID[cls_u]['name']}{sdef['name']}·{stage_info['short']}",
         )
         return dict(
             cls=cls_u,

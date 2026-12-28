@@ -102,6 +102,11 @@ Get-NetTCPConnection -LocalPort 18765 -State Listen | Select-Object LocalAddress
 - GearInsight 只采用已公开的有效统计，样本不足时保留提示。本机 GearInsight_Forever 更新器有可用且更新的价格包时优先使用，网络来源无单件报价时也可回退到该数据包。实际成交范围受竞拍人数和当周进度影响。
 - 如果网页出现「导入公开价格」，说明仍在使用旧版服务。可以在项目目录运行 `python -X utf8 update_raid_prices.py --export`，在网页选择 `data/raid_public.json`。文件只含公开统计和装备资料，导入后保存在当前浏览器、当前端口。关闭旧服务再运行启动脚本后，页面会自动改用新版服务的网络价格。
 
+### 配装大厅 PvP 推荐
+
+- 在「配装大厅」选择职业和专精，点「PvP 联盟」或「PvP 部落」查看 60 级配装。可一键填充、换装、保存和导出。没有对应 PvP 奖励的部位留空，可从全库补选。
+- 军装、军衔奖励和战场声望装备来自本机 `DungeonsForeverPvP`。优先推荐对应专精的军装和军衔奖励，同档装备按专精属性评分，并提高耐力权重。卡片列出已知的军衔、荣誉、奖章或声望要求。
+
 ### 游戏内装备提示 GoldveinTips
 
 - 双击 `Start.cmd` 或 `Start.command`，等启动窗口显示「金脉装备提示已同步」。首次安装请完全退出再启动游戏，在角色选择界面启用 GoldveinTips。以后每次 Start 都会更新。已经进游戏时，同步完成后输入 `/reload` 读取新数据。

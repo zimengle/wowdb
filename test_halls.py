@@ -81,7 +81,8 @@ class HallsTest(unittest.TestCase):
     def test_gear_meta_and_all_classes_stages(self):
         meta = self.h.gear_meta()
         self.assertEqual(len(meta['classes']), 9)
-        self.assertEqual(len(meta['stages']), 6)
+        self.assertEqual([s['id'] for s in meta['stages']],
+                         ['p1', 'pre', 'pvp', 'pvp_h', 'lv50', 'lv40', 'lv30', 'lv20'])
         self.assertEqual(len(meta['slots']), 17)
         total_specs = sum(len(c['specs']) for c in meta['classes'])
         self.assertEqual(total_specs, 28)
@@ -117,6 +118,45 @@ class HallsTest(unittest.TestCase):
         self.assertIsNotNone(lion)
         self.assertTrue(any('锻造' in s['text'] for s in lion['sources']), lion['sources'])
         self.assertTrue(len(w_p1['enchants'].get('head') or []) >= 1)
+
+    def test_pvp_loadouts_by_faction_and_spec(self):
+        for cid, specs in halls.SPEC_DEFS.items():
+            for spec in specs:
+                for stage, side, insignia in [('pvp', '联盟', 274445), ('pvp_h', '部落', 274444)]:
+                    with self.subTest(cls=cid, spec=spec['id'], stage=stage):
+                        bis = self.h.gear_bis(cid, spec['id'], stage)
+                        slots, plan = bis['slots'], bis['defaultLoadout']
+                        self.assertEqual(bis['stage'], stage)
+                        self.assertEqual(plan['trinket1']['itemId'], insignia)
+                        self.assertNotEqual(plan['trinket1'], plan['trinket2'])
+                        self.assertNotEqual(plan['finger1'], plan['finger2'])
+                        for slot in ('head', 'chest', 'shoulder', 'legs', 'hands', 'feet'):
+                            self.assertEqual([it['rankTag'] for it in slots[slot][:2]], ['史诗军装', '荣誉军装'])
+                        self.assertEqual(slots['main'][0]['rankTag'], '军衔 R14')
+                        self.assertEqual('off' in plan, slots['main'][0]['invType'] != 17)
+                        if spec['style'] == 'dw':
+                            self.assertNotEqual(plan['main'], plan['off'])
+                        self.assertTrue(all(len(items) <= 10 for items in slots.values()))
+                        self.assertTrue(all(it['sources'][0]['kind'] == 'pvp' and it['reqLv'] <= 60
+                                            for items in slots.values() for it in items))
+                        decoded = halls.decode_gigp1(bis['defaultCode'])
+                        self.assertIn(side, decoded['name'])
+                        self.assertEqual(decoded['slots'], plan)
+
+    def test_pvp_sets_sources_and_ranking_isolation(self):
+        term = server.Terminal(refresh=False)
+        for stage, helms in [('pvp', [272787, 272738]), ('pvp_h', [272507, 272480])]:
+            res = term.route('/api/gear/bis', dict(cls='WARRIOR', spec='Arms', stage=stage))
+            head = res['slots']['head']
+            self.assertEqual([it['id'] for it in head], helms)
+            self.assertIn('R13', head[0]['sources'][0]['text'])
+            self.assertIn('9000 荣誉', head[1]['sources'][0]['text'])
+            self.assertIn('奥特兰克山谷', head[1]['sources'][0]['text'])
+            self.assertNotIn(stage, halls.STAGE_IDS)
+        for spec, helm in [('Holy', 273421), ('Discipline', 273421), ('Shadow', 272818)]:
+            res = self.h.gear_bis('PRIEST', spec, 'pvp')
+            self.assertEqual(res['defaultLoadout']['head']['itemId'], helm)
+            self.assertNotIn(19325, [it['id'] for it in res['slots']['finger1']])
 
     def test_gear_search_and_resolve(self):
         hits = self.h.search_slot_items('WARRIOR', 'head', '狮心')

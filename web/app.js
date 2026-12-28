@@ -890,7 +890,7 @@ function applyHash(initial=false){
         if(hasUrlSel){
           const c=p.get('cls');if(c){const nc=c.toUpperCase();if(nc!==ghCls)ghRaceManual=false;ghCls=nc;}
           const sp=p.get('spec');if(sp)ghSpec=sp;
-          const st=p.get('stage');ghStage=['p1','pre','lv50','lv40','lv30','lv20'].includes(st)?st:(p.has('cls')?'p1':ghStage);
+          const st=p.get('stage');ghStage=GH_STAGES.includes(st)?st:(p.has('cls')?'p1':ghStage);
           ghViewMode=p.get('mode')==='matrix'?'matrix':(p.has('cls')?'builder':ghViewMode);
           if(typeof ghSavePref==='function')ghSavePref();
         }
