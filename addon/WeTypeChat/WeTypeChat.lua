@@ -1,5 +1,5 @@
--- The companion signals one short IME commit window when WeType finishes.
 BINDING_HEADER_WETYPECHAT = "微信语音快聊"
+local mac = IsMacClient and IsMacClient()
 BINDING_NAME_WETYPECHAT_HOLD = "按住说话（默认 Alt+S）"
 
 local driver = CreateFrame("Frame")
@@ -70,6 +70,7 @@ local dot = ready:CreateTexture(nil,"OVERLAY")
 dot:SetAllPoints()
 ready:Hide()
 local function indicate(r,g,b)
+    if mac then return end
     dot:SetColorTexture(r/255,g/255,b/255,1)
     ready:Show()
     local untilTime = GetTime()+0.38
@@ -103,7 +104,7 @@ local function preview(s, click)
     card:Show()
 end
 
--- Focus only on a deliberate right-Ctrl paste, never during dictation.
+-- Only this transparent editor receives IME text. Never use the chat draft.
 local receiver = CreateFrame("EditBox", nil, UIParent)
 receiver:SetAutoFocus(false)
 receiver:SetFontObject(ChatFontNormal)
@@ -119,6 +120,7 @@ local function detach()
     receiver:SetText("")
 end
 local function dismiss(reason)
+    local trial = pending and pending.mac and pending.test
     pending = nil
     ready:Hide()
     card:SetScript("OnUpdate", nil)
@@ -126,6 +128,7 @@ local function dismiss(reason)
     title:SetText("")
     detach()
     if reason then lastTrigger = reason end
+    if reason and trial then note("试说 · "..reason) end
 end
 local function cancelPaste(reason)
     local report = pending and pending.test
@@ -182,7 +185,7 @@ local function acceptPaste(self, user)
         return
     end
     local text = self:GetText()
-    if secret(text) or not text:find("%S") or #text >= 255 or text:find("[|%c]")
+    if secret(text) or not text:find("%S") or #text >= 255 or text:find("[|%z\1-\31\127]")
        or text:match("^%s*/") or not text:find("[\228-\233][\128-\191][\128-\191]") then
         return cancelPaste("请粘贴一条不超过 254 字节的中文普通消息。")
     end
@@ -206,29 +209,50 @@ receiver:SetScript("OnEscapePressed", function() dismiss("已取消") end)
 receiver:SetScript("OnEnterPressed", function() dismiss("已取消") end)
 receiver:SetScript("OnKeyDown", function(_, key)
     if not pending or not pending.bridge then return end
+    if pending.mac then
+        if key == pending.modifier or (pending.modifier == "LMETA" and key == "META") then return end
+        if key == "S" and not pending.up then
+            pending.fallback = false
+            return
+        end
+        return dismiss("检测到其他按键，已取消")
+    end
     if key == "W" or key == "A" or key == "S" or key == "D" or key == "SPACE"
         or key:match("^%d$") or key == "TAB" then
         dismiss("操作角色，已停止接字")
     end
 end)
+local function restrictedChannel(kind)
+    if kind == "CHANNEL" then return true end
+    if kind ~= "SAY" and kind ~= "YELL" then return false end
+    local inside, location = IsInInstance()
+    return not (inside and (location == "party" or location == "raid"))
+end
 local function finish(s)
     local text = receiver:GetText()
     dismiss()
     if secret(text) or not text:find("[\228-\233][\128-\191][\128-\191]") or #text >= 255
-       or text:find("[|%c]") or text:match("^%s*/") or text:match("^%s*／") then
+       or text:find("[|%z\1-\31\127]") or text:match("^%s*/") or text:match("^%s*／") then
         return report("未收到完整的中文转写，未发送。")
     end
     if s.test then
         testNext = nil
-        return note("试说 · "..s.label.." · "..text)
+        if s.mac then
+            db.macCompat, db.macModifier = s.fallback, s.modifier
+            lastTrigger = s.keyName..(s.fallback and " 和转写已收到，已开启兼容模式" or "+S 和转写已收到")
+            note(lastTrigger.." · 本次未发送")
+        end
+        note("试说 · "..s.label.." · "..text)
+        if s.mac and restrictedChannel(s.kind) then
+            note(s.label.."频道限制自动发送，请先选小队、公会或普通密语等频道。")
+        end
+        return
     end
-    if db.off or db.mode ~= "bridge" or not valid(s) or locked() or not canPost(s.kind)
+    if db.off or (not s.mac and db.mode ~= "bridge") or not valid(s) or locked() or not canPost(s.kind)
         or GetCurrentKeyBoardFocus() or CHAT_FOCUS_OVERRIDE then
         return report("频道、焦点或权限已变，未发送。")
     end
-    local inside, location = IsInInstance()
-    if s.kind == "CHANNEL" or ((s.kind == "SAY" or s.kind == "YELL")
-        and not (inside and (location == "party" or location == "raid"))) then
+    if restrictedChannel(s.kind) then
         indicate(250,141,25)
         return report(s.label.."频道限制自动发送，未发出。")
     end
@@ -239,6 +263,225 @@ local function finish(s)
     lastTrigger = "已向"..s.label.."提交转写"
     indicate(68,158,250)
 end
+-- macOS WeType commits live revisions to a focused editor. The editor is
+-- transparent, never seeded from a draft, and only its own changes are sent.
+local names = {LALT="左 Option", LMETA="左 Command"}
+local bindings = {LALT=KEY, LMETA="META-S"}
+local active, pressedAt, attempted, probeUntil, eventMeta
+local function commandHeld()
+    local sample = IsLeftMetaKeyDown or IsMetaKeyDown
+    if sample and sample() and not (IsRightMetaKeyDown and IsRightMetaKeyDown()) then
+        -- Once polling sees the key it can also detect a missed key-up.
+        eventMeta = nil
+        return true
+    end
+    return eventMeta
+end
+local function modifier()
+    local alt = IsLeftAltKeyDown or IsAltKeyDown
+    if alt() then return "LALT" end
+    if commandHeld() then return "LMETA" end
+end
+local function extraModifier(mod)
+    return IsControlKeyDown() or IsShiftKeyDown()
+        or (mod ~= "LMETA" and commandHeld()) or (mod ~= "LALT" and IsAltKeyDown())
+end
+local function freeKey(mod)
+    local old = GetBindingAction(bindings[mod], true)
+    return not old or old == "" or old == ACTION
+        or (old == "MOVEBACKWARD" and GetBindingAction("S", true) == old)
+end
+local function macBlocked(reason)
+    lastTrigger = reason
+    if testNext then note("试说 · "..reason) end
+end
+local function beginMac(now, fallback)
+    if pending or attempted or not db or db.off then return end
+    attempted = true
+    if not active or extraModifier(active) then return end
+    if not freeKey(active) then return macBlocked(names[active].."+S 已被游戏其他操作占用") end
+    if GetCurrentKeyBoardFocus() or CHAT_FOCUS_OVERRIDE or not UIParent:IsVisible() then
+        return macBlocked("输入框正被占用，已取消")
+    end
+    local box, kind, peer, name = destination(true)
+    if not box then return macBlocked(kind or "频道不可用") end
+    pending = {mac=true, bridge=true, box=box, kind=kind, peer=peer, name=name, label=labels[kind],
+        start=pressedAt, expire=now+MAX_HOLD, test=testNext, fallback=fallback, modifier=active, keyName=names[active]}
+    lastTrigger = names[active]..(fallback and " 兼容模式等待文字" or "+S 等待转写")
+    receiver:Show()
+    receiver:SetFocus()
+    if not receiver:HasFocus() then dismiss("游戏没有授予输入焦点") end
+end
+local function releaseMac(now)
+    local s = pending
+    if not s or not s.mac or s.up then return end
+    if now-s.start < 0.24 then return dismiss("按键时间过短") end
+    s.up, s.expire = now, now+3
+end
+local function startPress(now, mod)
+    if active == mod then return end
+    local overlap = active ~= nil or pending ~= nil
+    active, pressedAt = mod, now
+    attempted = overlap or extraModifier(mod) or GetCurrentKeyBoardFocus() ~= nil or CHAT_FOCUS_OVERRIDE
+    if pending then dismiss("按键重叠，已取消") end
+end
+local function endPress(now)
+    active, attempted, pressedAt = nil, nil, nil
+    releaseMac(now)
+end
+function Paste.macKey(state)
+    if not db or db.off then return end
+    local now, mod = GetTime(), modifier()
+    if not mod then endPress(now) return end
+    if state == "up" then return end
+    startPress(now, mod)
+    if pending and not pending.up then pending.fallback = false end
+    beginMac(now, false)
+end
+function Paste.macCancel()
+    attempted = true
+    if pending then dismiss("已取消") end
+end
+function Paste.macReset()
+    active, attempted, pressedAt, eventMeta = nil, nil, nil, nil
+    if pending then dismiss("已取消") end
+end
+local sampleKey = IsKeyDown
+function Paste.macUpdate()
+    if not db or db.off then return end
+    local now, held = GetTime(), modifier()
+    if held then
+        startPress(now, held)
+        if not attempted and not pending then
+            -- Some clients report the physical key even if WeType consumed
+            -- the normal binding. Sample only S, and only while a voice modifier is held.
+            local down
+            if sampleKey then
+                local ok, value = pcall(sampleKey, "S", true)
+                if not ok or secret(value) then sampleKey = nil else down = value end
+            end
+            if down then
+                beginMac(now, false)
+            elseif now-pressedAt >= 0.18 and ((testNext and now < probeUntil)
+                or (db.macCompat and (not db.macModifier or db.macModifier == held))) then
+                -- A local-only trial can learn that WeType consumed S.
+                beginMac(now, true)
+            end
+            if not attempted and now-pressedAt > 0.35 then
+                lastTrigger = "只收到 "..names[held].."，未收到 S，请用 /wxv test 试说"
+            end
+        end
+    else
+        endPress(now)
+    end
+    local s = pending
+    if testNext and probeUntil > 0 and now >= probeUntil then
+        probeUntil = 0
+        if not s then
+            note("试说还没收到中文 · "..lastTrigger.."。下次有效试说仍不会发送。")
+        end
+    end
+    if not s then return end
+    if now >= s.expire or not receiver:HasFocus() or GetCurrentKeyBoardFocus() ~= receiver
+        or not UIParent:IsVisible() or CHAT_FOCUS_OVERRIDE or extraModifier(s.modifier) then
+        return dismiss("超时或焦点改变，已取消")
+    end
+    if not s.up or held then return end
+    if receiver:IsInIMECompositionMode() then s.composing = now return end
+    if not s.changed then
+        if now-s.up > 1.5 then
+            dismiss("已收到 "..s.keyName..(s.fallback and "" or "+S").."，未收到微信转写")
+        end
+        return
+    end
+    if now - math.max(s.changed, s.composing or 0, s.up) >= SETTLE then finish(s) end
+end
+if mac then
+    local function macFailure(err)
+        local line = type(err) == "string" and err:match(":(%d+):") or "?"
+        local reason = "插件执行失败，位置 "..line
+        if pending then dismiss(reason)
+        elseif lastTrigger ~= reason then macBlocked(reason) end
+        Paste.macCancel()
+    end
+    function WeTypeChat_Key(state)
+        local ok, err = pcall(Paste.macKey, state)
+        if not ok then macFailure(err) end
+    end
+
+    local function bindMac()
+        if InCombatLockdown() then pendingBinding = true return end
+        pendingBinding = nil
+        ClearOverrideBindings(driver)
+        if db.off then return end
+        for mod, binding in pairs(bindings) do
+            if freeKey(mod) and GetBindingAction(binding, true) ~= ACTION then
+                SetOverrideBinding(driver, false, binding, ACTION)
+            end
+        end
+    end
+    driver:RegisterEvent("PLAYER_LOGIN")
+    driver:RegisterEvent("PLAYER_LOGOUT")
+    driver:RegisterEvent("PLAYER_REGEN_ENABLED")
+    driver:RegisterEvent("PLAYER_LEAVING_WORLD")
+    driver:RegisterEvent("MODIFIER_STATE_CHANGED")
+    driver:SetScript("OnEvent", function(_, event, key, down)
+        if event == "PLAYER_LOGIN" then
+            WeTypeChatDB = WeTypeChatDB or {}
+            db = WeTypeChatDB
+            bindMac()
+        elseif event == "PLAYER_LOGOUT" and db then
+            -- Only local status strings, never the transcript or a player name.
+            db.macLast = {version="3.6.2", status=lastTrigger}
+        elseif event == "PLAYER_REGEN_ENABLED" and pendingBinding then bindMac()
+        elseif event == "PLAYER_LEAVING_WORLD" then
+            Paste.macReset()
+        elseif event == "MODIFIER_STATE_CHANGED" and names[key] and db and not db.off then
+            if key == "LMETA" then eventMeta = down == 1 end
+            if down == 1 then startPress(GetTime(), key)
+            elseif active == key then endPress(GetTime()) end
+        end
+    end)
+    driver:SetScript("OnUpdate", function()
+        local ok, err = pcall(Paste.macUpdate)
+        if not ok then macFailure(err) end
+    end)
+    -- Observe only the requested shortcut; never consume normal game keys.
+    driver:EnableKeyboard(true)
+    driver:SetPropagateKeyboardInput(true)
+    driver:SetScript("OnKeyDown", function(_, key)
+        if not db or db.off then return end
+        if key == "LMETA" then eventMeta = true end
+        if names[key] or key == "META" or key == "ALT" then return end
+        local mod = modifier()
+        if not mod then return end
+        startPress(GetTime(), mod)
+        if key == "S" then WeTypeChat_Key("down") else Paste.macCancel() end
+    end)
+    driver:SetScript("OnKeyUp", function(_, key)
+        if key == "LMETA" then eventMeta = nil end
+    end)
+    SLASH_WETYPECHAT1 = "/wxv"
+    SlashCmdList.WETYPECHAT = function(arg)
+        local cmd = arg:lower():match("^%s*(%S*)")
+        if cmd == "on" or cmd == "off" or cmd == "compat" or cmd == "normal" then
+            Paste.macReset()
+            db.off = cmd == "off"
+            if cmd == "compat" or cmd == "normal" then db.macCompat, db.macModifier = cmd == "compat", nil end
+            bindMac()
+        elseif cmd == "test" and not db.off then
+            Paste.macReset()
+            if not freeKey("LALT") and not freeKey("LMETA") then return report("两组语音键均被游戏其他操作占用") end
+            testNext, probeUntil = true, GetTime()+30
+            lastTrigger = "等待左 Option+S 或左 Command+S 试说"
+            return note("请在 30 秒内先按住左 Option 或左 Command 半秒，再按住 S 试说中文。仅本机显示，不发送。")
+        end
+        note("Mac 3.6.2 · 左 Option+S / 左 Command+S · "..(db.off and "已停用" or db.macCompat and ("兼容模式 "..(names[db.macModifier] or "")) or "松开自动发送").." · "..lastTrigger)
+        note("/wxv test 试说 · /wxv compat 微信拦截 S 时使用 · /wxv normal 仅组合键 · /wxv off 关闭 · /wxv on 开启")
+    end
+    return
+end
+
 local function expire()
     local s = pending
     if not s then return end
@@ -380,7 +623,7 @@ local function update()
         if s.up and s.text ~= "" and now - math.max(s.up, s.changed) > 0.25 then
             return review("检测到手动修改或分段输入")
         end
-        if text:match("^%s*/") or text:find("[|%c]") then
+        if text:match("^%s*/") or text:find("[|%z\1-\31\127]") then
             stop()
             return note("检测到命令或特殊字符，未发送。请按 Esc 取消。")
         end
@@ -571,7 +814,7 @@ driver:SetScript("OnEvent", function(_, event, key, down)
         EventRegistry:RegisterCallback("ChatFrame.OnEditBoxHide", lost, driver)
         EventRegistry:RegisterCallback("ChatFrame.OnEditBoxPreSendText", lost, driver)
         bind()
-        if db.mode == "bridge" and not db.off then note("桌面语音 v3.4 已加载 · 按住 Alt+S 说话") end
+        if db.mode == "bridge" and not db.off then note("桌面语音 v3.6.2 已加载 · 按住 Alt+S 说话") end
     elseif event == "PLAYER_REGEN_ENABLED" and pendingBinding then
         bind()
     elseif event == "PLAYER_REGEN_DISABLED" and db and db.mode == "combat" then
@@ -645,7 +888,7 @@ SlashCmdList.WETYPECHAT = function(arg)
             or db.double and "先轻点 Alt，紧接着按住 Alt+S" or "按住 Alt+S"
         note("下一次只预览。"..how.." 说话，松开两键后按 Esc 清空。")
     elseif db.mode == "bridge" then
-        note("v3.4 · 桌面语音"..(db.off and "已关闭" or "已启用").." · "..lastTrigger)
+        note("v3.6.2 · 桌面语音"..(db.off and "已关闭" or "已启用").." · "..lastTrigger)
         note("/wxv off 关闭  ·  /wxv on 开启  ·  /wxv paste 恢复手动粘贴")
     elseif (cmd == "left" or cmd == "right" or cmd == "normal" or cmd == "double") and db.mode == "paste" then
         note("这些按键仅用于开框听写。如需恢复，先输入 /wxv classic。")

@@ -52,11 +52,17 @@
 <dialog id="modal"><div id="popup"></div></dialog>
 <dialog id="voiceDialog" aria-labelledby="voiceTitle">
   <div class="voice-top"><h2 id="voiceTitle">语音快聊</h2><button class="bare" aria-label="关闭语音快聊设置" id="voiceClose">×</button></div>
-  <div class="voice-hotkey"><kbd>Alt</kbd><span>+</span><kbd>S</kbd><div>按住说话，松开发送<small>微信输入法识别 · 跟随游戏当前聊天频道</small></div></div>
-  <div class="voice-row"><span>桌面程序</span><strong id="voiceState"></strong></div>
+  <div class="voice-hotkey" id="voiceMacKeys" hidden><kbd>左 ⌥</kbd><span>+</span><kbd>S</kbd><div>按住说话，松开自动发送<small>插件不弹窗 · 无需按回车</small></div></div>
+  <div class="voice-hotkey" id="voiceWinKeys"><kbd>Alt</kbd><span>+</span><kbd>S</kbd><div>按住说话，松开发送<small>微信输入法识别 · 跟随游戏当前聊天频道</small></div></div>
+  <div class="voice-row"><span id="voiceComponent">桌面程序</span><strong id="voiceState"></strong></div>
   <div class="voice-row"><span>游戏插件 <small>WeTypeChat</small></span><strong id="voiceAddon"></strong></div>
-  <div class="voice-row"><label for="voiceLogin">登录 Windows 时启动</label><input type="checkbox" id="voiceLogin"></div>
+  <div class="voice-row" id="voiceLoginRow"><label for="voiceLogin">登录 Windows 时启动</label><input type="checkbox" id="voiceLogin"></div>
   <p id="voiceHelp"></p>
+  <div id="voiceTest" hidden>
+    <label for="voiceTrial">试说一句 <small>仅在本页显示，关闭后清空</small></label>
+    <input id="voiceTrial" type="text" autocomplete="off" spellcheck="false" placeholder="点这里，按住左 Option + S 说话">
+    <small>在这里试说不会发送到游戏。游戏里按 Esc 可取消输入。</small>
+  </div>
   <div id="voiceResult" role="status"></div>
   <div class="voice-actions"><button id="voiceCheck">刷新状态</button><button id="voiceAction" class="gold"></button></div>
 </dialog>

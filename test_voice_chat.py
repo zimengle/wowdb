@@ -1,5 +1,6 @@
 """Exercise local management without touching the game, tray or Windows startup."""
 from http.client import HTTPConnection
+from hashlib import sha256
 import json
 from pathlib import Path
 import tempfile
@@ -12,6 +13,24 @@ import voice_chat as voice
 
 
 class VoiceFiles(unittest.TestCase):
+    def test_mac_shortcut_only_uses_current_ptt(self):
+        def entry(key, value):
+            return bytes([len(key)]) + key + bytes([len(value)]) + value
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, 'home', return_value=Path(folder)):
+            path = Path(folder) / 'Library/Application Support/WeType/mmkv/wetype.settings'
+            path.parent.mkdir(parents=True)
+            self.assertIsNone(voice._mac_ptt())
+            data = b'\xff\xff\xff\x07' + entry(b'voicePTTHotKey', b'\x01')
+            data += entry(b'voiceToggleShortcut_keyCodes', b'\x06[58,1]')
+            for value, result in [(b'\x06[55,1]', 'command-s'), (b'\x06[58,1]', 'option-s'),
+                                  (b'\x06[61,1]', 'right-option-s'), (b'', None)]:
+                data += entry(b'voicePTTShortcut_keyCodes', value)
+                path.write_bytes(len(data).to_bytes(4, 'little') + data + entry(b'voicePTTHotKey', b'\x00'))
+                self.assertEqual(voice._mac_ptt(), result)
+            path.write_bytes(len(data).to_bytes(4, 'little') + data[:-1])
+            self.assertIsNone(voice._mac_ptt())
+
     def test_install_addon_preserves_edits(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / 'AddOns/WeTypeChat'
@@ -22,6 +41,50 @@ class VoiceFiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 voice._install_addon(target)
             self.assertEqual(lua.read_bytes(), b'custom')
+
+    @patch.object(voice.sys, 'platform', 'darwin')
+    @patch.object(voice, '_mac_wetype', return_value=True)
+    def test_mac_direct_input(self, wetype):
+        with tempfile.TemporaryDirectory() as folder, patch.object(voice, 'CLIENT', Path(folder)):
+            status = voice.status()
+            self.assertEqual(status['platform'], 'macOS')
+            self.assertTrue(status['wetype'] and status['supported'])
+            self.assertFalse(status['game'] or status['addon'])
+            with self.assertRaises(ValueError):
+                voice.control('install')
+            binary = voice.CLIENT / 'World of Warcraft.app/Contents/MacOS/World of Warcraft'
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+            with patch.object(voice, '_build') as build:
+                self.assertTrue(voice.control('install')['newlyAdded'])
+                self.assertTrue(voice.status()['addon'])
+                self.assertFalse(voice.control('install')['newlyAdded'])
+                for action in ('start', 'pause', 'login-on', 'send'):
+                    with self.assertRaises(ValueError):
+                        voice.control(action)
+                build.assert_not_called()
+            wetype.return_value = False
+            self.assertFalse(voice.status()['wetype'])
+
+    def test_upgrade_only_known_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / 'Interface/AddOns/WeTypeChat'
+            dest.mkdir(parents=True)
+            old = {f: (f + '\n').encode() for f in voice.FILES}
+            for f, content in old.items():
+                (dest / f).write_bytes(content.replace(b'\n', b'\r\n'))
+            with patch.dict(voice.PREVIOUS, {'3.4': {f: sha256(b).hexdigest() for f, b in old.items()}}):
+                extra = dest / 'custom.lua'
+                extra.touch()
+                with self.assertRaises(ValueError):
+                    voice._install_addon(dest)
+                extra.unlink()
+                self.assertTrue(voice._previous_version(dest))
+                self.assertTrue(voice._install_addon(dest))
+                self.assertTrue(voice._addon_ok(dest))
+                backups = list(dest.parent.parent.glob('WeTypeChat-3.4-*/WeTypeChat'))
+                self.assertEqual(len(backups), 1)
+                self.assertTrue(voice._previous_version(backups[0]))
 
     def test_install_and_modified_binary(self):
         with tempfile.TemporaryDirectory() as folder:

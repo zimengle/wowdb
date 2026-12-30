@@ -38,7 +38,8 @@ class ReleaseTests(unittest.TestCase):
                         self.assertEqual(archive.read('Goldvein/app/voice/Voice.ico'),
                                          (release.ROOT / 'voice/Voice.ico').read_bytes())
                     else:
-                        self.assertFalse(voice_files)
+                        self.assertEqual(voice_files, {'Goldvein/app/addon/WeTypeChat/' + s for s in (
+                            'WeTypeChat.lua', 'WeTypeChat.toc', 'Bindings.xml')})
                     self.assertIn('Goldvein/app/trainer_services.json', names)
                     self.assertEqual({s.split('/')[-1] for s in names if '/GoldveinTips/' in s},
                                      {'GoldveinTips.lua', 'GoldveinTips.toc'})

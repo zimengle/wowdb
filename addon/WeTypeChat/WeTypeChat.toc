@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WeTypeChat |cff75dbc6微信语音快聊|r
-## Notes: 配合魔兽语音快聊桌面程序，按住 Alt+S 说话，松开后接收微信输入法转写。
-## Version: 3.4.0
+## Notes: 按住左 Alt+S（Mac 左 Option+S 或左 Command+S）说话，松开自动发送。
+## Version: 3.6.2
 ## SavedVariablesPerCharacter: WeTypeChatDB
 
 WeTypeChat.lua

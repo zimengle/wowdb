@@ -79,9 +79,10 @@ def package(platform, rows, output):
     if sorted(r[0] for r in selected) != [f'aarch64-{suffix}', f'x86_64-{suffix}']:
         raise ValueError('运行时清单不完整')
     files = {'app/' + name: read_source(ROOT / name) for name in FILES}
+    for name in ('Bindings.xml', 'WeTypeChat.lua', 'WeTypeChat.toc'):
+        files['app/addon/WeTypeChat/' + name] = read_source(ROOT / 'addon/WeTypeChat' / name)
     if platform == 'Windows':
-        for name in ('voice/Voice.cs', 'voice/Voice.ico', 'addon/WeTypeChat/Bindings.xml',
-                     'addon/WeTypeChat/WeTypeChat.lua', 'addon/WeTypeChat/WeTypeChat.toc'):
+        for name in ('voice/Voice.cs', 'voice/Voice.ico'):
             files['app/' + name] = read_source(ROOT / name)
     files['app/deploy.py'] = read_source(TOOLS / 'deploy.py')
     files['packaging/run.' + ext] = read_source(TOOLS / ('run.' + ext))

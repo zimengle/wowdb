@@ -29,3 +29,7 @@
 #voiceResult{color:var(--gold-hi);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 #voiceDialog .voice-actions{margin-top:15px}
 #voiceDialog button:disabled{opacity:.55;cursor:default}
+#voiceTest{display:grid;gap:7px;margin:12px 0;font-size:14px}
+#voiceTest label{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#voiceTrial{width:100%;min-width:0;font-size:14px}
+#voiceHelp,#voiceTest small{line-height:1.65}
