@@ -8,6 +8,7 @@ import sqlite3
 import time
 import zlib
 
+import build_db
 import export as fah
 from item_prices import no_vendor_ids, sell_price
 from paths import DB, HISTORY, PROF, WTF
@@ -170,6 +171,10 @@ def recipes_and_vendors(items, spells):
                         yieldMin=r['crafted_qty_min'], cd=None, cdGroup='', output=r['crafted_item_id'], mats=mats, title=r['name'])
     for rec in essence_conversions(items):
         recipes.setdefault(rec['spell'], rec)
+    casts = build_db.spell_cast_seconds()
+    for sid, recipe in recipes.items():
+        if sid in casts:
+            recipe['castSec'] = casts[sid]
     file = PROF/'Sources.lua'
     if file.exists():
         offers = file.read_text(encoding='utf-8-sig').partition('    vendorOffers = {')[2].partition('\n    },')[0]

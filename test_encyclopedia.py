@@ -326,7 +326,8 @@ class EncyclopediaTests(unittest.TestCase):
 
         # Verify Halls healer score reflects the +127 heal / +42 sp (was 18.6 before fix)
         import halls
-        g = halls.Halls().gear_bis('PRIEST', 'Discipline', 'p1')
+        # The dungeon mace is on the pre-raid list, below the P1 top ten.
+        g = halls.Halls().gear_bis('PRIEST', 'Discipline', 'pre')
         mch_rank = next((x for x in g['slots']['main'] if x['id'] == 276404), None)
         self.assertIsNotNone(mch_rank)
         self.assertGreater(mch_rank['score'], 130.0)

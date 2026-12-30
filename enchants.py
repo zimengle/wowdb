@@ -56,23 +56,27 @@ def _fits(slot, item, ed, level, recipe):
     return inv in ((13, 17, 21) if slot == 'main' else (13, 22))
 
 
+def quest_quote(ed, book, vendors):
+    """Include the turn-in fee and tradable materials, leaving bound items unpriced."""
+    mats = []
+    cash = ed.get('questFee', 0)
+    for mat in ed['questMats']:
+        mid = mat['id']
+        quote = None if mat['bound'] else engine.buy(book.get(mid, {}).get('levels', ()),
+                                                    mat['qty'], vendors.get(mid))
+        cost = quote[0] if quote and quote[0] > 0 else None
+        mats.append(dict(**mat, cost=cost))
+        if not mat['bound'] and cash is not None:
+            cash = cash + cost if cost else None
+    return dict(cost=None, costSource='quest', questCash=cash, materials=mats)
+
+
 def _quote(ed, cat, book, vendors):
     """Lowest complete one-use cost, with no assumption that missing materials are free."""
     iid = ed['itemId']
     offers = []
     if ed.get('questMats'):
-        mats = []
-        cash = ed.get('questFee', 0)
-        for mat in ed['questMats']:
-            mid = mat['id']
-            quote = None if mat['bound'] else engine.buy(book.get(mid, {}).get('levels', ()),
-                                                        mat['qty'], vendors.get(mid))
-            cost = quote[0] if quote and quote[0] > 0 else None
-            mats.append(dict(**mat, cost=cost))
-            if not mat['bound'] and cash is not None:
-                cash = cash + cost if cost else None
-        # A bound quest component still requires play time, regardless of cash.
-        return dict(cost=None, costSource='quest', questCash=cash, materials=mats)
+        return quest_quote(ed, book, vendors)
     if not ed.get('bound'):
         direct = engine.buy(book.get(iid, {}).get('levels', ()), 1)
         if direct and direct[0] > 0:

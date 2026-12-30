@@ -29,6 +29,16 @@ class ReleaseTests(unittest.TestCase):
                 with ZipFile(path) as archive:
                     names = set(archive.namelist())
                     self.assertIn('Goldvein/app/sync_tips.py', names)
+                    self.assertIn('Goldvein/app/voice_chat.py', names)
+                    voice_files = {s for s in names if '/voice/' in s or '/WeTypeChat/' in s}
+                    if os_name == 'Windows':
+                        self.assertEqual(voice_files, {'Goldvein/app/' + s for s in (
+                            'voice/Voice.cs', 'voice/Voice.ico', 'addon/WeTypeChat/WeTypeChat.lua',
+                            'addon/WeTypeChat/WeTypeChat.toc', 'addon/WeTypeChat/Bindings.xml')})
+                        self.assertEqual(archive.read('Goldvein/app/voice/Voice.ico'),
+                                         (release.ROOT / 'voice/Voice.ico').read_bytes())
+                    else:
+                        self.assertFalse(voice_files)
                     self.assertIn('Goldvein/app/trainer_services.json', names)
                     self.assertEqual({s.split('/')[-1] for s in names if '/GoldveinTips/' in s},
                                      {'GoldveinTips.lua', 'GoldveinTips.toc'})

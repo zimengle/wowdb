@@ -22,6 +22,7 @@ import time
 import zlib
 
 import atlas
+import build_db
 import engine
 import leveling
 import market
@@ -3005,6 +3006,7 @@ class Encyclopedia:
         self._db_items = db_items
         self._db_spells = db_spells
         self._cat = cat
+        self._cast_times = None
         self._lock = threading.Lock()
         self._ready = False
         self._facets_cache = None
@@ -3036,6 +3038,15 @@ class Encyclopedia:
                 build_index(self.path, self._db_items, self._db_spells, self._cat)
             self._ready = True
             self._facets_cache = None
+
+    def _recipe_time(self, row):
+        if self._cast_times is None:
+            self._cast_times = build_db.spell_cast_seconds()
+        sid = row['id']
+        rec = self._cat.recipes_by_spell.get(sid) if self._cat else None
+        return engine.craft_timing(rec or dict(
+            castSec=self._cast_times.get(sid), prof=row['prof_name'],
+            skill=row['skill_req'], output=row['crafted_item_id']), self._db_items)
 
     def _conn(self) -> sqlite3.Connection:
         self.ensure_ready()
@@ -3290,6 +3301,7 @@ class Encyclopedia:
                              skill=r['skill_req'], classTag=r['class_tag'],
                              className=_spell_class_name(r),
                              learnLv=r['learn_lv'], isRecipe=bool(r['is_recipe']),
+                             **(self._recipe_time(r) if r['is_recipe'] else {}),
                              isClassSpell=bool(r['is_class_spell']),
                              craftedItem=r['crafted_item_id'])
                         for r in rows]
@@ -3628,6 +3640,7 @@ class Encyclopedia:
                          classTag=r['class_tag'], className=_spell_class_name(r),
                          classTab=r['class_tab'], learnLv=r['learn_lv'],
                          isRecipe=bool(r['is_recipe']), isClassSpell=bool(r['is_class_spell']),
+                         **(self._recipe_time(r) if r['is_recipe'] else {}),
                          learning=_learning_preview(con, r, faction, self._cat, book, trainers),
                          crafted=cmap.get(r['crafted_item_id']))
                     for r in rows
@@ -3989,6 +4002,7 @@ class Encyclopedia:
                     crafted_by.append(dict(
                         id=sp['id'], name=sp['name'], prof=sp_prof, skill=sp['skill_req'],
                         yieldMin=sp['crafted_qty_min'], learn=src, econ=econ,
+                        **self._recipe_time(sp),
                         reagents=[dict(id=a[0], qty=a[1],
                                        name=rmap.get(a[0], {}).get('name', f'物品 #{a[0]}'),
                                        icon=rmap.get(a[0], {}).get('icon_id', 0),
@@ -4012,6 +4026,7 @@ class Encyclopedia:
                                          (sp['crafted_item_id'],)).fetchone() if sp['crafted_item_id'] else None
                     reagent_for.append(dict(
                         id=sp['id'], name=sp['name'], prof=sp['prof_name'], skill=sp['skill_req'],
+                        **self._recipe_time(sp),
                         output=dict(id=out_it['id'], name=out_it['name'], icon=out_it['icon_id'], quality=out_it['quality']) if out_it else None,
                     ))
                 # Teaches spell (recipe scrolls / formulas / patterns / schematics)
@@ -4043,6 +4058,7 @@ class Encyclopedia:
                             id=ts['id'], name=ts['name'], prof=t_prof,
                             skill=ts['skill_req'], craftedItem=t_out_id,
                             yieldMin=ts['crafted_qty_min'], crafted=t_crafted, econ=t_econ,
+                            **(self._recipe_time(ts) if ts['is_recipe'] else {}),
                             reagents=[dict(id=a[0], qty=a[1],
                                            name=t_rmap.get(a[0], {}).get('name', f'物品 #{a[0]}'),
                                            icon=t_rmap.get(a[0], {}).get('icon_id', 0),
@@ -4300,12 +4316,14 @@ class Encyclopedia:
                     raise KeyError(f'spell {sid}')
                 reags_raw = json.loads(r['reagents_json'] or '[]')
                 sp_prof = _prof_name_for(r)
+                # Some enchant spells have reagents but no crafted item or profession entry.
+                price_reagents = r['is_recipe'] or (r['name'].startswith('附魔') and ' - ' in r['name'])
                 craft_econ = engine.craft_economics(
                     reags_raw, r['crafted_item_id'], r['crafted_qty_min'],
                     book, items_cat, vendors,
                     prof=sp_prof, spell=sid,
                     by_out=by_out, subcraft=subcraft, fee=fee,
-                ) if (r['is_recipe'] and reags_raw) else None
+                ) if (price_reagents and reags_raw) else None
                 if craft_econ is not None:
                     craft_econ['hasMarket'] = bool(book)
                 econ_mat_map = {m['id']: m for m in (craft_econ['mats'] if craft_econ else ())}
@@ -4337,6 +4355,7 @@ class Encyclopedia:
                                classTag=r['class_tag'], className=_spell_class_name(r),
                                classTab=r['class_tab'], learnLv=r['learn_lv'],
                                isRecipe=bool(r['is_recipe']), isClassSpell=bool(r['is_class_spell']),
+                               **(self._recipe_time(r) if price_reagents else {}),
                                yieldMin=r['crafted_qty_min'],
                                ranks=json.loads(r['ranks_json'] or '[]')),
                     reagents=reags, crafted=crafted, recipeSource=rec_src,
@@ -4498,6 +4517,7 @@ class Encyclopedia:
                         rmap = {x['id']: x['name'] for x in con.execute(f'SELECT id, name FROM items WHERE id IN ({ph})', rids)}
                         craft_fb = dict(
                             spell=sp_row['id'], prof=sp_row['prof_name'], skill=sp_row['skill_req'],
+                            **self._recipe_time(sp_row),
                             yieldMin=max(1, int(sp_row['crafted_qty_min'] or 1)), cd=0,
                             mats=[dict(id=a[0], name=rmap.get(a[0], f'物品 #{a[0]}'), qty=a[1]) for a in reags_raw],
                         )

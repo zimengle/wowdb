@@ -31,6 +31,7 @@ import raid_guides
 import raid_prices
 import sync_tips
 import update_raid_prices
+import voice_chat
 import engine
 import halls
 import importer
@@ -45,6 +46,7 @@ from paths import BASE, CLIENT, ROOT, DB, WTF, PROF
 WEB = BASE/'web'
 TS_NETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
 ASSETS = {'/':('index.html','text/html'),'/style.css':('style.css','text/css'),
+          '/voice.js':('voice.js','text/javascript'),'/voice.css':('voice.css','text/css'),
           '/history.js':('history.js','text/javascript'),'/history.css':('history.css','text/css'),
           '/leveling.js':('leveling.js','text/javascript'),'/leveling.css':('leveling.css','text/css'),
           '/atlas.js':('atlas.js','text/javascript'),'/atlas.css':('atlas.css','text/css'),
@@ -672,7 +674,12 @@ class Terminal:
             if path == '/api/gear/meta':
                 return hl.gear_meta()
             if path == '/api/gear/bis':
-                return hl.gear_bis(params.get('cls', 'WARRIOR'), params.get('spec', ''), params.get('stage', 'p1'), book)
+                mode = params.get('subcraft')
+                return hl.gear_bis(
+                    params.get('cls', 'WARRIOR'), params.get('spec', ''), params.get('stage', 'p1'), book,
+                    vendors=self.vendors, by_out=self._subcrafts_by_out,
+                    subcraft=mode if mode in engine.SUBCRAFT_MODES else engine.DEFAULTS['subcraft'],
+                )
             if path == '/api/gear/resolve':
                 raw_ids = [int(x) for x in re.findall(r'\d+', params.get('ids', ''))[:60]]
                 return hl.resolve_items(raw_ids, book)
@@ -951,6 +958,24 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return h == 'localhost' or (h.endswith('.ts.net') and bool(re.fullmatch(r'[a-zA-Z0-9.-]+', h)))
 
+    def voice_request(self, action=None):
+        port = self.server.server_port
+        if (not ipaddress.ip_address(self.client_address[0]).is_loopback
+                or self.headers.get('Host') not in (f'127.0.0.1:{port}', f'localhost:{port}')
+                or any(h in self.headers for h in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host'))
+                or self.headers.get('X-Goldvein-Voice') != '1'):
+            return self.send_error(403)
+        if self.headers.get('Content-Length', '0') != '0' or self.headers.get('Transfer-Encoding'):
+            return self.send_error(400)
+        try:
+            result = voice_chat.status() if action is None else voice_chat.control(action)
+        except ValueError as error:
+            return self.respond(json.dumps(dict(error=str(error))).encode(), code=400)
+        except Exception:
+            traceback.print_exc()
+            return self.respond(json.dumps(dict(error='语音组件操作失败，请检查文件权限和服务日志。')).encode(), code=500)
+        return self.respond(json.dumps(result).encode())
+
     def do_POST(self):
         host = self.headers.get('Host') or ''
         origin = self.headers.get('Origin') or ''
@@ -959,6 +984,8 @@ class Handler(BaseHTTPRequestHandler):
         )
         if not self.allowed() or not origin_ok:
             return self.send_error(403)
+        if self.path.startswith('/api/voice/'):
+            return self.voice_request(self.path[len('/api/voice/'):])
         if self.path in ('/api/update-raid-prices', '/api/update-ah-prices'):
             if self.headers.get('X-Goldvein-Sync') != '1':
                 return self.send_error(403)
@@ -1104,6 +1131,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed() or self.headers.get('Sec-Fetch-Site')=='cross-site' and self.path!='/':
             return self.send_error(403)
+        if self.path == '/api/voice/status':
+            return self.voice_request()
         url = urlsplit(self.path)
         icon = re.fullmatch(r'/icons/(\d{1,10}\.png)',url.path)
         tex3d = re.fullmatch(r'/tex3d/(\d{1,10}\.png)',url.path)

@@ -5,11 +5,16 @@
 <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/history.css"><link rel="stylesheet" href="/leveling.css"><link rel="stylesheet" href="/tooltip.css"><link rel="stylesheet" href="/db.css"><link rel="stylesheet" href="/atlas.css"><link rel="stylesheet" href="/gear.css"><link rel="stylesheet" href="/talents.css"><link rel="stylesheet" href="/keybinds.css"><link rel="stylesheet" href="/char.css">
 <script src="/app.js" defer></script><script src="/tooltip.js" defer></script><script src="/history.js" defer></script><script src="/leveling.js" defer></script><script src="/atlas.js" defer></script><script src="/db.js" defer></script><script src="/wow3d.js" defer></script><script src="/gear.js" defer></script><script src="/talents.js" defer></script><script src="/keybinds.js" defer></script><script src="/char.js" defer></script>
 <link rel="stylesheet" href="/raids.css"><script src="/raids.js" defer></script>
+<link rel="stylesheet" href="/voice.css"><script src="/voice.js" defer></script>
 </head><body>
 <header><div class="wrap top">
 <div class="brand"><img src="/logo.svg" alt=""><div>金脉<span>GOLDVEIN</span></div></div>
 <nav id="nav"></nav>
-<div class="end"><button id="source" class="bare"><i></i> 数据源</button><button class="iconbutton" id="prefs" title="策略参数" aria-label="策略参数"></button></div>
+<div class="end">
+<button id="voiceOpen" class="iconbutton" title="语音快聊" aria-label="语音快聊" aria-haspopup="dialog" hidden>
+<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/></svg>
+</button>
+<button id="source" class="bare"><i></i> 数据源</button><button class="iconbutton" id="prefs" title="策略参数" aria-label="策略参数"></button></div>
 </div></header>
 <main class="wrap">
 <section class="headline"><div><h1 id="title">数据库</h1><div class="subtitle" id="meta">正在读取拍卖行快照…</div></div>
@@ -45,5 +50,15 @@
 <footer><span>GOLDVEIN &nbsp; / &nbsp; 金脉交易台</span><span>只读本机快照 · 所有金额均为游戏币</span></footer>
 </main>
 <dialog id="modal"><div id="popup"></div></dialog>
+<dialog id="voiceDialog" aria-labelledby="voiceTitle">
+  <div class="voice-top"><h2 id="voiceTitle">语音快聊</h2><button class="bare" aria-label="关闭语音快聊设置" id="voiceClose">×</button></div>
+  <div class="voice-hotkey"><kbd>Alt</kbd><span>+</span><kbd>S</kbd><div>按住说话，松开发送<small>微信输入法识别 · 跟随游戏当前聊天频道</small></div></div>
+  <div class="voice-row"><span>桌面程序</span><strong id="voiceState"></strong></div>
+  <div class="voice-row"><span>游戏插件 <small>WeTypeChat</small></span><strong id="voiceAddon"></strong></div>
+  <div class="voice-row"><label for="voiceLogin">登录 Windows 时启动</label><input type="checkbox" id="voiceLogin"></div>
+  <p id="voiceHelp"></p>
+  <div id="voiceResult" role="status"></div>
+  <div class="voice-actions"><button id="voiceCheck">刷新状态</button><button id="voiceAction" class="gold"></button></div>
+</dialog>
 <div id="toast" role="status" hidden></div>
 </body></html>

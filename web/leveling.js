@@ -177,6 +177,7 @@ function drawLvlOverview() {
     return `<button class="lvl-card" data-lvl="${c.slug}">
       <div class="lvl-top"><b>${esc(c.name)}</b>${catTag}</div>
       <strong>${partial ? (c.target > ov.start ? `本次 ${ov.start} → ${c.target}` : '暂无法起步') : netCash(c.net)}</strong>
+      ${c.crafts && c.craftSec != null ? `<div class="lvl-time">${c.gapPoints ? '已规划制作' : '预计制作'} ${craftDuration(c.craftSec)}</div>` : ''}
       <div class="lvl-meta"><span>启动 ${cash(c.gross)}</span>${partial ? `<span>净 ${netCash(c.net)}</span>` : ''}<span>${c.steps} 步 · ${c.crafts} 次</span>${saveTag}${warn}</div>
     </button>`;
   };
@@ -228,12 +229,27 @@ function drawLvlOverview() {
   });
 }
 
+function lvlStageTime(s) {
+  const time = s.crafts ? craftDuration(s.craftSec) : '无制作';
+  return s.gapPoints ? time + ' · 缺 ' + s.gapPoints + ' 点' : time;
+}
+
+function lvlTimingNote(d) {
+  const basis = d.reserve === 'safe' ? '按各步 90% 备足次数' : '按各步期望次数取整';
+  return basis + '计算，仅含制作读条，不含采购、跑图、训练、采集和冷却等待。'
+    + (d.totals.castEstimated ? '标有“约”的配方使用估算时间。' : '');
+}
+
 function lvlGuideMarkdown(d) {
   const fac = d.faction === 'H' ? '部落' : '联盟';
   const lines = [
     `# ${d.name} 冲点攻略（${d.start} → ${d.target} · ${fac} · ${marketName(snap)} ${fmt(snap.observedAt)}）`,
     `预计净花费：${netPlain(d.totals.net)}（启动 ${exact(d.totals.gross)} = 材料 ${exact(d.totals.materials)} + 图纸 ${exact(d.totals.learn)} + 工具 ${exact(d.totals.tools)} + 进阶书 ${exact(d.totals.books)}，回血 ${exact(d.totals.recovery)}）`,
   ];
+  if (d.totals.craftSec != null) {
+    lines.push(`${d.totals.gapPoints ? '已规划部分' : '全程'}制作耗时 ${craftDuration(d.totals.craftSec)}（${d.totals.crafts} 次）`, lvlTimingNote(d));
+    for (const s of d.stageTimes) lines.push(`- ${s.name} ${s.start} → ${s.end} · ${s.crafts} 次 · ${lvlStageTime(s)}`);
+  }
   if (d.compare) lines.push(`对比常规参考攻略（${netPlain(d.compare.guideNet)}）：${d.compare.save >= 0 ? '省' : '贵'} ${exact(Math.abs(d.compare.save))}（${d.compare.savePct}%）`);
   if (d.stations?.length) lines.push(`需要工作台：${d.stations.join('、')}`);
   if (d.tools?.length) lines.push(`前置工具：${d.tools.map(t => `${t.name}（${exact(t.cost)}）`).join('、')}`);
@@ -246,7 +262,8 @@ function lvlGuideMarkdown(d) {
   for (const st of d.steps || []) {
     if (st.kind === 'gap') { lines.push(`- ${st.start} → ${st.end}：[断档] 当前条件无可冲点配方，需切野外采集或放宽来源/难度`); continue; }
     const tag = st.kind === 'rod' ? '[工具升级]' : `${st.start} → ${st.end}`;
-    lines.push(`- ${tag} ${st.name} × ${st.crafts}（期望 ${st.expCrafts} / 90% ${st.safeCrafts}）· ${st.learn.label} · 净 ${netPlain(st.net)}`);
+    const timing = craftPerRun(st) ? ` · ${craftPerRun(st)} · 本步 ${craftDuration(st.craftSec)}` : '';
+    lines.push(`- ${tag} ${st.name} × ${st.crafts}（期望 ${st.expCrafts} / 90% ${st.safeCrafts}）${timing} · ${st.learn.label} · 净 ${netPlain(st.net)}`);
   }
   lines.push('', '## 二、总采购清单');
   for (const s of d.shopping || []) {
@@ -387,6 +404,7 @@ function drawLvlDetail() {
   const stepKey = st => `${st.kind}:${st.start}-${st.end}:${st.spell}`;
   const actionSteps = d.steps.filter(s => s.kind !== 'gap');
   const doneSteps = actionSteps.filter(s => prog.steps[stepKey(s)]).length;
+  const remainingSec = actionSteps.reduce((sum, s) => sum + (prog.steps[stepKey(s)] ? 0 : s.craftSec || 0), 0);
   const buyItems = d.shopping.filter(s => s.buy > 0);
   const doneBuyCost = buyItems.filter(s => prog.items['m:' + s.id]).reduce((a, s) => a + s.cost, 0) +
     d.tools.filter(x => prog.items['t:' + x.id]).reduce((a, x) => a + x.cost, 0) +
@@ -446,6 +464,23 @@ function drawLvlDetail() {
     <div class="lvl-kpi"><small>本地执行进度（待购 ${exact(remGross)}）</small><strong>${doneSteps} / ${actionSteps.length} 步</strong><div class="lvl-prog"><i style="width:${pct}%"></i></div></div>
   </div>`;
 
+  const timing = t.craftSec == null ? note('当前服务尚未加载制作耗时，请重启金脉服务并刷新页面。') : `
+    <section class="box lvl-timing">
+      <div class="lvl-time-grid">
+        <div class="lvl-time-total">
+          <small>${t.gapPoints ? '已规划部分制作耗时' : '预计制作总耗时'}</small>
+          <b>${t.crafts ? craftDuration(t.craftSec) : '无制作'}</b>
+          <small>剩余 ${craftDuration(remainingSec)} · 共 ${count(t.crafts)} 次</small>
+        </div>
+        ${d.stageTimes.map(s => `<div>
+          <small>${esc(s.name)} ${s.start} → ${s.end}</small>
+          <b>${s.crafts ? craftDuration(s.craftSec) : '无制作'}</b>
+          <small>${count(s.crafts)} 次${s.gapPoints ? ` · <span class="amber">缺 ${s.gapPoints} 点</span>` : ''}</small>
+        </div>`).join('')}
+      </div>
+      <small class="muted">${lvlTimingNote(d)}</small>
+    </section>`;
+
   const subTabs = [
     ['guide', `冲点攻略 (${actionSteps.length})`],
     ['recipes', `配方与训练师 (${d.recipesToLearn.length})`],
@@ -488,6 +523,7 @@ function drawLvlDetail() {
       ].join('');
       const meta = [
         st.kind === 'rod' ? '制作 1 次' : `建议做 <b>${st.crafts}</b> 次（期望 ${st.expFloat} / 90% ${st.safeCrafts}）`,
+        craftPerRun(st) ? `<b class="lvl-time">${craftPerRun(st)} · 本步 ${craftDuration(st.craftSec)}</b>` : '',
         `${esc(st.learn.label)}${st.learn.detail ? ' · ' + esc(st.learn.detail) : ''}`,
         st.learn.npcs?.length ? npcText(st.learn.npcs[0]) : '',
         st.tools?.length ? '工具：' + st.tools.map(esc).join('、') : '',
@@ -495,7 +531,7 @@ function drawLvlDetail() {
       ].filter(Boolean).map(x => `<span>${x}</span>`).join('');
       const mats = st.mats.map(m => lvlItemLink(m, `${m.name} × ${m.need}${m.reuse ? `（复用 ${m.reuse}）` : ''}`, m.reuse ? 'lvl-chip reuse' : 'lvl-chip')).join('');
       const alts = st.alts?.length ? `<details><summary>备选配方（Plan B · ${st.alts.length}）</summary>${st.alts.map(a =>
-        line(`<span class="dc ${a.colorStart}"></span> ${esc(a.name)} × ${a.crafts} · ${esc(a.learnLabel)}`, `估净 ${netPlain(a.estNet)}`)
+        line(`<span class="dc ${a.colorStart}"></span> ${esc(a.name)} × ${a.crafts} · ${esc(a.learnLabel)}${craftPerRun(a) ? `<br><small class="lvl-time">${craftPerRun(a)} · 本步 ${craftDuration(a.craftSec)}</small>` : ''}`, `估净 ${netPlain(a.estNet)}`)
       ).join('')}</details>` : '';
       leftHtml += `<div class="lvl-step ${st.kind === 'rod' ? 'rod' : ''} ${isDone ? 'done' : ''}">
         <div class="lvl-sh">
@@ -518,7 +554,7 @@ function drawLvlDetail() {
       `<div class="lvl-grp">路线涉及的配方（共 ${d.recipesToLearn.length} 个，已去重）</div>` +
       (d.recipesToLearn.length ? `<div class="tablewrap"><table><thead><tr><th>节点</th><th>配方 / 图纸</th><th>获取方式</th><th>费用</th><th>NPC / 备注</th></tr></thead><tbody>
         ${d.recipesToLearn.map(r => `<tr>
-          <td class="num">${r.at}</td>
+          <td class="num">${r.at}${craftPerRun(r) ? `<br><small class="lvl-time">${craftPerRun(r)}</small>` : ''}</td>
           <td><span class="inline-item">${r.itemId ? miniPic(r.itemId, { spell: r.spell }) : ''}<span>${esc(r.itemName || r.name)}${r.itemName && r.itemName !== r.name ? '<br><small class="muted">' + esc(r.name) + '</small>' : ''}</span></span></td>
           <td>${esc(r.label)}</td>
           <td class="num">${r.cost ? cash(r.cost) : '—'}</td>
@@ -580,7 +616,7 @@ function drawLvlDetail() {
       <button id="lvlCopyAuc">${icon('copy')}复制 Auctionator 导入清单</button>
     </div>`;
 
-  $('leveling').innerHTML = bar + budgetNote + (noPlan ? '' : kpis + `<div class="board">
+  $('leveling').innerHTML = bar + budgetNote + (noPlan ? '' : kpis + timing + `<div class="board">
     <section class="box left">
       <div class="lvl-head"><h2 style="font-size:17px">${esc(d.name)}（${d.start} → ${d.target}）</h2>
         <div class="pills">${subTabs.map(([k, lbl]) => `<button class="pill ${lvlTab === k ? 'active' : ''}" data-ltab="${k}">${lbl}</button>`).join('')}</div>

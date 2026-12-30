@@ -1,5 +1,6 @@
 """Read the installed wowf build using wowdb's DB2 reader, with no sample fallbacks."""
 import argparse
+from functools import lru_cache
 import sqlite3
 import sys
 import tempfile
@@ -19,6 +20,38 @@ def installed_version(root):
     except (ImportError, OSError):
         return ''
     return next((b['version'] for b in builds if b['product'] == 'wowf'), '')
+
+
+def spell_cast_seconds():
+    """Share base cast durations across the planner, market and encyclopedia."""
+    return _cast_table(ROOT, installed_version(ROOT))
+
+
+@lru_cache(maxsize=1)
+def _cast_table(root, version):
+    if not version:
+        return {}
+    try:
+        from vendor.wowdb.backend.casc_reader import CASCStorage
+        from vendor.wowdb.backend.db2_parser import parse_wdc_db2
+        from vendor.wowdb.backend.schema import DB2_FILE_DATA_IDS
+        DB2_FILE_DATA_IDS.update({'SpellMisc.db2': 1003144, 'SpellCastTimes.db2': 1134089})
+        casc = CASCStorage(root / 'Data', root, product='wowf', logger=lambda *a: None)
+        casc.open()
+        times = casc.extract_db2_by_fid(1134089)
+        misc = casc.extract_db2_by_fid(1003144)
+        if not times or not misc:
+            return {}
+        base_ms = {idx: fields[0] for idx, fields in parse_wdc_db2(times).records
+                   if fields and isinstance(fields[0], int) and fields[0] >= 0}
+        spells = parse_wdc_db2(misc)
+        # Use the base difficulty only. SpellMisc[2] references SpellCastTimes.
+        return {spells.relationships[rid]: base_ms[row[2]] / 1000
+                for rid, row in spells.records if len(row) > 2 and not row[1]
+                and row[2] in base_ms and rid in spells.relationships}
+    except Exception:
+        # A portable installation may only have the SQLite catalog available.
+        return {}
 
 
 def build(repo, root, target=DB):

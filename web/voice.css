@@ -1,0 +1,31 @@
+#voiceOpen[hidden]{display:none}
+#voiceOpen{position:relative;flex-shrink:0}
+#voiceOpen.active-voice::after{
+  content:"";position:absolute;right:3px;bottom:3px;width:6px;height:6px;
+  background:var(--green);border-radius:50%;box-shadow:0 0 5px #3ee07b80
+}
+#voiceDialog{width:min(416px,94vw);padding:20px;color:var(--fg)}
+#voiceDialog .voice-top,#voiceDialog .voice-row,#voiceDialog .voice-actions{
+  display:flex;align-items:center;justify-content:space-between;gap:12px
+}
+#voiceTitle{padding:0;margin:0;border:0}
+#voiceClose{font-size:24px;line-height:1;color:var(--muted)}
+#voiceDialog .voice-hotkey{
+  display:flex;align-items:center;gap:6px;background:var(--inset);border:1px solid var(--edge);
+  box-shadow:var(--well-shadow);padding:14px 10px;margin:16px 0 6px;border-radius:4px;font-size:14px
+}
+#voiceDialog kbd{
+  background:var(--btn-bg);border:1px solid var(--edge-hi);border-bottom-width:3px;
+  padding:4px 8px;border-radius:4px;color:var(--gold);font-weight:bold
+}
+#voiceDialog .voice-hotkey div{margin-left:6px}
+#voiceDialog small{color:var(--muted);font-size:12px}
+#voiceDialog .voice-hotkey small{display:block;margin-top:4px}
+#voiceDialog .voice-row{border-bottom:1px solid var(--edge-soft);padding:11px 0;font-size:14px}
+#voiceDialog strong{font-size:13px;color:var(--gold)}
+#voiceDialog .voice-ok{color:var(--green)}
+#voiceLogin{accent-color:var(--gold);width:17px;height:17px;margin:0;cursor:pointer}
+#voiceHelp{color:var(--muted)}
+#voiceResult{color:var(--gold-hi);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#voiceDialog .voice-actions{margin-top:15px}
+#voiceDialog button:disabled{opacity:.55;cursor:default}

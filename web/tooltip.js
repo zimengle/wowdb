@@ -176,6 +176,7 @@
     if (d.craft) {
       const cr = d.craft;
       const metaBits = [];
+      if (craftPerRun(cr)) metaBits.push('制作 ' + craftPerRun(cr));
       if (cr.cd > 0) metaBits.push(`冷却 ${fmtCd(cr.cd)}`);
       if (cr.station) metaBits.push(`地点：${cr.station}`);
       if (cr.tools?.length) metaBits.push(`工具：${cr.tools.join('、')}`);

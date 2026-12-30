@@ -276,7 +276,7 @@ async function renderGearHall(keepCustom = false) {
   }
 
   try {
-    const res = await api('gear/bis', ghApiArgs({ cls: ghCls, spec: ghSpec, stage: ghStage }));
+    const res = await api('gear/bis', ghApiArgs({ cls: ghCls, spec: ghSpec, stage: ghStage, subcraft: cfg.subcraft }));
     if (tok !== ghTok || page !== 'gear') return;
     const hadPrev = Boolean(ghData);
     ghData = res;
@@ -308,6 +308,15 @@ function ghIndexData(res) {
 function renderGearShell(cObj) {
   const stgObj = ghMeta.stages.find(s => s.id === ghStage) || ghMeta.stages[0];
   const saved = ghSavedPlans();
+  let scoreNote = '';
+  if (!stgObj.faction && ghData?.stage === ghStage) {
+    const first = Object.values(ghData.slots).find(items => items.length)?.[0];
+    scoreNote = first && first.hitLoss == null
+      ? '当前服务仍在使用旧排名。请关闭旧服务，再运行 Start 脚本加载评分榜。'
+      : '按专精评分从高到低排列，精选标签仅标明来源。'
+        + (stgObj.lv === 60 ? '以本阶段默认配装估算套装收益和命中溢出，手动换装不改变排名。' : '')
+        + '特效仅计入有专精估值的部分。';
+  }
   return `<div class="box gh-top">
     <div class="gh-cls-bar">
       ${ghMeta.classes.map(c => `<button class="gh-cls-btn ${c.id === ghCls ? 'active' : ''}" style="--cc:${c.color}" data-gh-cls="${c.id}"><i></i>${esc(c.name)}</button>`).join('')}
@@ -324,7 +333,9 @@ function renderGearShell(cObj) {
         ${ghMeta.stages.map(st => `<button class="gh-stg-btn ${st.id === ghStage ? 'active' : ''}" data-gh-stage="${st.id}" title="${esc(st.desc)}">${esc(st.short)}</button>`).join('')}
       </div>
     </div>
-    <div class="gh-stage-note">${esc(stgObj.name)}：${esc(stgObj.desc)}</div>
+    <div class="gh-stage-note">${esc(stgObj.name)} · ${esc(stgObj.desc)}
+      ${scoreNote ? `<br>${esc(scoreNote)}` : ''}
+    </div>
     <div class="gh-actions">
       <button class="${ghViewMode === 'builder' ? 'gold' : ''}" data-gh-mode="builder">3D 角色试衣间 & 部位 Top 10</button>
       <button class="${ghViewMode === 'matrix' ? 'gold' : ''}" data-gh-mode="matrix">全 17 部位前 10 一览</button>
@@ -432,6 +443,9 @@ function renderRankCard(it, slotKey, isEq, compact = false) {
   const rkCls = rk === 1 ? 'r1' : rk === 2 ? 'r2' : rk === 3 ? 'r3' : '';
   const tagCol = it.sources?.[0]?.kind === 'pvp' ? '#f18c84' : it.rankTag === 'BiS精选' ? '#edbb70' : it.rankTag?.includes('团本') ? '#c985ff' : it.rankTag === '阶段精选' ? '#52d9af' : '#8da2be';
   const brief = ghItemStatBrief(it);
+  const adjustments = [
+    ['特效', it.procScore], ['套装', it.setScore], ['命中溢出', -it.hitLoss]
+  ].filter(([, v]) => v).map(([label, v]) => label + (v > 0 ? ' +' : ' ') + count(v)).join(' · ');
   const eff0 = it.effects?.[0] ? `${it.effects[0][0]}：${it.effects[0][1]}` : '';
   return `<div class="gh-rank-card ${isEq ? 'equipped' : ''}">
     <div class="gh-rk-num ${rkCls}">${rk ? '#' + rk : '搜'}</div>
@@ -443,13 +457,14 @@ function renderRankCard(it, slotKey, isEq, compact = false) {
         <small class="muted">装等 ${it.ilvl || '—'}${it.reqLv ? ' · 需 ' + it.reqLv + ' 级' : ''}${it.bonding ? ' · ' + esc(it.bonding) : ''}</small>
       </div>
       ${brief ? `<div class="gh-rk-stats">${esc(brief)}</div>` : ''}
+      ${adjustments ? `<small class="muted">评分已计入 ${esc(adjustments)}</small>` : ''}
       ${!compact && eff0 ? `<div class="gh-rk-eff" title="${esc(eff0)}">${esc(eff0)}</div>` : ''}
       <div class="gh-rk-srcs">${renderGearSourcePills(it)}</div>
       ${raidPriceHint(it.id)}
     </div>
     <div class="gh-rk-act">
       <button class="gh-eq-btn ${isEq ? 'on' : ''}" data-gh-equip="${slotKey}:${it.id}">${isEq ? '已穿戴' : '穿戴'}</button>
-      ${it.score ? `<small class="muted">评分 ${count(it.score)}</small>` : ''}
+      ${it.score != null ? `<small class="muted">评分 ${count(it.score)}</small>` : ''}
     </div>
   </div>`;
 }
@@ -497,6 +512,30 @@ function ghRenderArmoryWeaponSlot(sl, main2h) {
   </button>`;
 }
 
+function ghEnchantInfo(e) {
+  const link = (type, id, label) => `<button type="button" class="plain" data-gh-jump="${type}:${id}"
+    aria-label="${esc(e.name)} · ${label}">${label}${icon('go')}</button>`;
+  const missing = ghData.hasMarket ? '材料缺价或不足' : '需同步拍卖行快照';
+  let label = '制作成本', amount = e.craftCost, note = '', detail = '';
+  if (e.questId) {
+    label = '任务花费';
+    amount = e.questCash;
+    note = e.questMats?.some(m => m.bound) ? ' + 自采' : '';
+    detail = link('quest', e.questId, '查看任务');
+  } else if (e.vendorPrice) {
+    label = '商店参考价';
+    amount = e.vendorPrice;
+  } else if (e.recipeSpellId || e.scrollId) {
+    detail = link('spell', e.recipeSpellId || e.spellId, '查看配方');
+  }
+  const status = ghData.hasMarket == null ? '请重启服务更新报价' : e.recipeSpellId || e.questId ? missing : '暂无配方';
+  return `<div class="gh-ench-info">
+    <span>${label} ${amount != null ? `<b>${exact(amount)}${note}</b>` : status}</span>
+    ${detail}
+    ${e.itemId ? link('item', e.itemId, e.scrollId ? '查看卷轴' : '查看物品') : ''}
+  </div>`;
+}
+
 function renderGearBody(update3d = false) {
   const body = $('ghBody');
   if (!body || !ghData || !ghMeta) return;
@@ -511,7 +550,7 @@ function renderGearBody(update3d = false) {
       return `<section class="box gh-mcard">
         <div class="gh-mcard-head">
           <h3>${esc(sl.name)} <small class="muted">Top ${list.length}</small></h3>
-          ${enchs.length ? `<small class="up">推荐附魔：${esc(enchs[0].effect || enchs[0].name)}（${enchs[0].pct}%）</small>` : ''}
+          ${enchs.length ? `<div><small class="up">推荐附魔：${esc(enchs[0].effect || enchs[0].name)}（${enchs[0].pct}%）</small>${ghEnchantInfo(enchs[0])}</div>` : ''}
         </div>
         ${list.length ? `<div class="gh-mgrid">${list.map(it => renderRankCard(it, sl.id, it.id === eqId, true)).join('')}</div>`
           : `<p class="muted">该专精在此阶段此部位暂无可用装备（如低等级阶段圣物尚未开放或双手武器占位）。</p>`}
@@ -600,11 +639,14 @@ function renderGearBody(update3d = false) {
   </section>`;
 
   const enchHtml = enchs.length ? `<div class="gh-ench-bar">
-    <div class="gh-ench-head"><span>WCL 60级推荐附魔（点击应用到当前部位）</span>${eqCur.enchantId ? `<button class="plain" data-gh-ench="0" style="font-size:11.5px">清除附魔</button>` : ''}</div>
+    <div class="gh-ench-head"><span>WCL 60级推荐附魔（点击属性应用）</span>${eqCur.enchantId ? `<button class="plain" data-gh-ench="0" style="font-size:11.5px">清除附魔</button>` : ''}</div>
     <div class="gh-ench-list">${enchs.map(e => `
-      <button class="gh-ench-btn ${eqCur.enchantId === e.enchantId ? 'active' : ''}" data-gh-ench="${e.enchantId}">
-        <b>${esc(e.effect || e.name)}</b> <small>${esc(e.name)} · ${e.pct}%</small>
-      </button>`).join('')}</div>
+      <div class="gh-ench-option">
+        <button type="button" class="gh-ench-btn ${eqCur.enchantId === e.enchantId ? 'active' : ''}" data-gh-ench="${e.enchantId}" aria-pressed="${eqCur.enchantId === e.enchantId}">
+          <b>${esc(e.effect || e.name)}</b> <small>${esc(e.name)} · ${e.pct}%</small>
+        </button>
+        ${ghEnchantInfo(e)}
+      </div>`).join('')}</div>
     ${activeEnch?.guide?.length ? `<details style="margin-top:8px"><summary style="font-size:12px;color:var(--gold);cursor:pointer">查看「${esc(activeEnch.name)}」详细获取攻略（${activeEnch.guide.length} 步）</summary>
       <div style="margin-top:6px;font-size:12px;color:#dfd4c1;line-height:1.6">${activeEnch.guide.map((g, i) => `<div>${i + 1}. ${esc(g)}</div>`).join('')}</div></details>` : ''}
   </div>` : '';

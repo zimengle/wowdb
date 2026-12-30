@@ -599,7 +599,7 @@ function renderDbOmniResults(res) {
       <div class="db-srow-r">#${r.id}</div></button>`],
     ['spells', 'spells', '法术与配方', r => `<button class="db-srow" data-db-open="spell:${r.id}">
       <div class="db-srow-l"><div style="min-width:0"><div class="nm">${esc(r.name)}${r.subtext ? ' <small>(' + esc(r.subtext) + ')</small>' : ''}</div>
-      <small>${esc([r.prof ? r.prof + (r.skill ? ' ' + r.skill : '') : '', r.className, r.learnLv ? r.learnLv + '级学' : ''].filter(Boolean).join(' · ') || '法术 #' + r.id)}</small></div></div>
+      <small>${esc([r.prof ? r.prof + (r.skill ? ' ' + r.skill : '') : '', craftPerRun(r), r.className, r.learnLv ? r.learnLv + '级学' : ''].filter(Boolean).join(' · ') || '法术 #' + r.id)}</small></div></div>
       <div class="db-srow-r">${r.isRecipe ? badge('配方', '#f3be70') : r.isClassSpell ? badge('技能', '#6ad4e8') : '#' + r.id}</div></button>`],
     ['objects', 'objects', '世界物件与道具', r => `<button class="db-srow" data-db-open="object:${r.id}">
       <div class="db-srow-l"><div style="min-width:0"><div class="nm">${esc(r.name)}</div>
@@ -861,7 +861,8 @@ function renderDbList(res) {
     </tr></thead><tbody>${rows.map(r => `
       <tr tabindex="0" data-db-open="spell:${r.id}">
         <td><div class="item">${r.crafted ? dbIcon(r.crafted, true, { spell: r.id }) : ''}<div><div class="name">${esc(r.name)}${r.subtext ? ' <small>(' + esc(r.subtext) + ')</small>' : ''}</div><small>#${r.id}</small></div></div></td>
-        <td>${r.isRecipe ? badge(r.prof || '制作配方', '#f3be70') : r.isClassSpell ? badge(r.className + (r.classTab ? '·' + r.classTab : ''), '#6ad4e8') : '<span class="muted">法术</span>'}</td>
+        <td>${r.isRecipe ? badge(r.prof || '制作配方', '#f3be70') : r.isClassSpell ? badge(r.className + (r.classTab ? '·' + r.classTab : ''), '#6ad4e8') : '<span class="muted">法术</span>'}
+          ${craftPerRun(r) ? `<br><small>${craftPerRun(r)}</small>` : ''}</td>
         <td class="num">${[r.skill ? '技能 ' + r.skill : '', r.learnLv ? (r.learning?.estimated ? '最早 ' : '') + r.learnLv + ' 级' : ''].filter(Boolean).join('<br>') || '—'}</td>
         <td class="db-learn-col">${dbLearnPreview(r)}</td>
         <td style="text-align:left;max-width:360px;overflow:hidden;text-overflow:ellipsis"><small>${r.crafted ? `成品：${esc(r.crafted.name)}` : esc(r.desc || '—')}</small></td>
@@ -993,7 +994,7 @@ function renderItemDetail(d) {
         const ec = sp.econ ? { ...sp.econ, hasMarket: Boolean(d.craftSummary?.hasMarket) } : null;
         return `<div class="lvl-band">
         <div class="split"><button class="plain" data-db-open="spell:${sp.id}"><b>${esc(sp.name)}</b></button>
-          <small>${esc(sp.prof)}${sp.skill ? ' (' + sp.skill + ')' : ''}${sp.yieldMin > 1 ? ' · 产 ×' + sp.yieldMin : ''}</small></div>
+          <small>${esc(sp.prof)}${sp.skill ? ' (' + sp.skill + ')' : ''}${sp.yieldMin > 1 ? ' · 产 ×' + sp.yieldMin : ''}${craftPerRun(sp) ? ' · ' + craftPerRun(sp) : ''}</small></div>
         ${dbRenderCraftEconBar(ec)}
         ${sp.learn ? `<div style="margin-top:5px"><small>获取：${esc(sp.learn.label)} · <span style="color:${easeColor(sp.learn.ease)}">${esc(sp.learn.ease)}</span>${sp.learn.vendorPrice != null ? ' · 店 ' + exact(sp.learn.vendorPrice) : ''}${sp.learn.ahPrice != null ? ' · AH ' + exact(sp.learn.ahPrice) : ''}</small></div>` : ''}
         <div class="db-chips" style="margin-top:8px">${sp.reagents.map(m => `
@@ -1009,7 +1010,7 @@ function renderItemDetail(d) {
     left.push(`<div class="db-section"><h3>使用学会配方</h3>
       <div class="lvl-band">
         <div class="split"><button class="plain" data-db-open="spell:${t.id}"><b>${esc(t.name)}</b></button>
-          <small>${esc(t.prof || '专业')}${t.skill ? ' (' + t.skill + ')' : ''}${t.yieldMin > 1 ? ' · 产 ×' + t.yieldMin : ''}</small></div>
+          <small>${esc(t.prof || '专业')}${t.skill ? ' (' + t.skill + ')' : ''}${t.yieldMin > 1 ? ' · 产 ×' + t.yieldMin : ''}${craftPerRun(t) ? ' · ' + craftPerRun(t) : ''}</small></div>
         ${dbRenderCraftEconBar(ec)}
         ${t.crafted ? `<div style="margin-top:8px"><button class="db-chip link" data-db-open="item:${t.crafted.id}">${dbIcon(t.crafted, true)}<span class="q${t.crafted.quality}">成品：${esc(t.crafted.name)}</span>${t.crafted.ahLow ? `<small class="up">AH ${exact(t.crafted.ahLow)}</small>` : ''}</button></div>`
           : (t.craftedItem ? `<div style="margin-top:8px"><button class="db-chip link" data-db-open="item:${t.craftedItem}">查看成品物品 #${t.craftedItem} ${icon('go')}</button></div>` : '')}
@@ -1064,7 +1065,7 @@ function renderItemDetail(d) {
   if (d.reagentFor?.length) {
     left.push(`<div class="db-section"><h3>作为材料用于制造（${d.reagentFor.length} 项配方）</h3>
       <div class="db-boss-items" style="padding:0">${d.reagentFor.slice(0, 24).map(sp => `
-        <button class="db-loot-btn" data-db-open="spell:${sp.id}">${sp.output ? dbIcon(sp.output, true, { spell: sp.id }) : ''}<div class="mid"><div class="nm">${esc(sp.name)}</div><small>${esc(sp.prof || '配方')}${sp.skill ? ' ' + sp.skill : ''}</small></div></button>`).join('')}</div>
+        <button class="db-loot-btn" data-db-open="spell:${sp.id}">${sp.output ? dbIcon(sp.output, true, { spell: sp.id }) : ''}<div class="mid"><div class="nm">${esc(sp.name)}</div><small>${esc(sp.prof || '配方')}${sp.skill ? ' ' + sp.skill : ''}${craftPerRun(sp) ? ' · ' + craftPerRun(sp) : ''}</small></div></button>`).join('')}</div>
     </div>`);
   }
 
@@ -1333,6 +1334,7 @@ function renderSpellDetail(d) {
         <h2>${esc(sp.name)}${sp.subtext ? ` <small class="muted">(${esc(sp.subtext)})</small>` : ''}</h2>
         <div class="sub"><span>法术 #${sp.id}</span>
           ${sp.isRecipe ? badge(sp.prof || '制作配方', '#f3be70') : ''}
+          ${craftPerRun(sp) ? badge('制作 ' + craftPerRun(sp), '#6ad4e8') : ''}
           ${sp.skill ? badge('需技能 ' + sp.skill, '#52d9af') : ''}
           ${sp.isClassSpell ? badge(sp.className + (sp.classTab ? ' · ' + sp.classTab : ''), '#6ad4e8') : ''}
           ${sp.learnLv ? badge((d.classSource?.estimated ? '最早 ' : '') + sp.learnLv + ' 级学习', '#edbb70') : ''}

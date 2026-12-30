@@ -53,6 +53,15 @@ function dur(sec){
   if(h)return h+' 小时'+(m?' '+m+' 分':'');
   return m+' 分'+(r?' '+r+' 秒':'');
 }
+function craftDuration(sec){
+  if(!Number.isFinite(sec))return '—';
+  const ms=Math.round(sec*1000);
+  const h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000),s=ms%60000/1000;
+  return [h&&h+' 小时',m&&m+' 分',s&&s+' 秒'].filter(Boolean).join(' ')||'0 秒';
+}
+function craftPerRun(r){
+  return Number.isFinite(r?.castSec)?(r.castEstimated?'约 ':'')+r.castSec+' 秒/次':'';
+}
 const gphCash=(gph,sign=false)=>gph==null?'—':cash(gph,sign)+'<em class="rate">/时</em>';
 function timeParts(d,vendor=false){
   if(!d)return '';
@@ -985,8 +994,8 @@ function comboShoppingText(){
   for(const a of c.actions){
     const act=a.kind==='craft'?(a.convert?`精华${a.convert} ${a.runs} 次（产 ${a.qty}）`:`${a.prof} 制作 ${a.runs} 次（产 ${a.qty}）`):a.kind==='vendor'?`买入 ${a.qty} 卖店`:`扫货 ${a.qty} 转卖`;
     const profText=tc?`扣时净利 ${exact(a.econProfit)}（账面 ${exact(a.profit)}）`:`净利 ${exact(a.profit)}`;
-    lines.push(`${a.name} · ${act} · ${a.vendor?'卖店':'挂价'} ${exact(a.target)} · 约 ${dur(a.timeSec)} · ${profText}`);
-    for(const sub of a.subcrafts||[])lines.push(`  └ 先自制 ${sub.name} × ${sub.qty}（${sub.prof} ${sub.runs} 次）`);
+    lines.push(`${a.name} · ${act}${craftPerRun(a)?' · '+craftPerRun(a):''} · ${a.vendor?'卖店':'挂价'} ${exact(a.target)} · 约 ${dur(a.timeSec)} · ${profText}`);
+    for(const sub of a.subcrafts||[])lines.push(`  └ 先自制 ${sub.name} × ${sub.qty}（${sub.prof} ${sub.runs} 次 ${craftPerRun(sub)}）`);
   }
   lines.push('','已扣除共享材料档位、共享冷却与合并采购耗时，执行前请复核实时挂单。');
   return lines.join('\n');
@@ -1016,7 +1025,8 @@ function renderCombo(){
     const r=items[a.id]||{id:a.id,name:a.name,icon:0,quality:1};
     const sub=a.kind==='craft'?(a.convert?'精华拆合 · '+a.convert+' ×'+a.runs:a.prof+' ×'+a.runs)+(a.learn&&learnShort(a.learn)?' · '+learnShort(a.learn):'')+(a.vendor?' · 卖店':'')+(a.isGear?' · 装备':'')+(a.subcrafts?.length?' · 含自制材料':'')+(a.cd?' · 冷却':''):kinds[a.kind]+(a.slots?' · '+a.slots+'格':'');
     const ap=tc?a.econProfit:a.profit,as=tc?a.econStress:a.stress;
-    const rateSub=a.gph!=null?`<small class="subnum">${a.cd>0?'冷却 ':''}${exact(a.gph)}/时</small>`:'';
+    const rateSub=(craftPerRun(a)?`<small class="subnum">${craftPerRun(a)}</small>`:'')+
+      (a.gph!=null?`<small class="subnum">${a.cd>0?'冷却 ':''}${exact(a.gph)}/时</small>`:'');
     return `<tr><td>${info(r,sub,{spell:a.spell,combo:idx})}</td><td class="num">${count(a.qty)}</td><td class="num">${cash(a.cost)}</td><td class="num" title="${esc(timeParts(a.timeDetail,a.vendor))}">${dur(a.timeSec)}${rateSub}</td><td class="num ${color(ap)}">${cash(ap,true)}${tc?`<small class="subnum">账面 ${exact(a.profit)}</small>`:''}</td><td class="num optional ${color(as)}">${cash(as,true)}</td><td><button class="plain" data-item="${a.id}" ${items[a.id]?.offAh?'disabled':''}>行情</button></td></tr>`;
   }).join('')}</tbody></table></div>`;
   $('foot').innerHTML=`<span>共 ${c.actions.length} 项动作 · ${c.shopping.length} 种采购 · 约 ${dur(c.timeSec)}</span><button data-action="copyCombo">${icon('copy')}复制组合清单</button>`;
@@ -1089,7 +1099,7 @@ function renderRows(){
       const showP=tc?p.econProfit:p.profit,showS=tc?p.econStress:p.stress;
       const effWage=p.cd>0&&p.activeGph!=null?p.activeGph:p.gph;
       const gphCls=p.gph==null?'muted':(tc&&effWage!=null&&effWage<cfg.hourlyGold*10000?'down':color(p.gph));
-      const gphSub=p.cd>0?`冷却 ${cdText(p)} · ${dur(p.timeSec)}`:dur(p.timeSec);
+      const gphSub=[craftPerRun(p),p.cd>0?'冷却 '+cdText(p):'',dur(p.timeSec)].filter(Boolean).join(' · ');
       return `<tr tabindex="0" data-row="${start+i}" class="${p===sel?'selected':''}"><td>${info(r,tag,radar?{spell:p.spell,plan:keyOf(p)}:{})}</td>${radar?
         `<td class="num">${cash(p.cost)}</td><td class="num ${color(showP)}">${cash(showP,true)}${tc?`<small class="subnum">账面 ${exact(p.profit)}</small>`:''}</td><td class="num ${gphCls}">${gphCash(p.gph)}<small class="subnum">${esc(gphSub)}</small></td><td class="num compact-hide">${pc(p.roi)}</td><td class="num optional ${color(showS)}">${cash(showS,true)}</td>`:
         `<td class="num">${cash(r.low||null)}</td><td class="num">${web?count(r.lots):cash(r.median||null)}</td><td class="num compact-hide">${count(r.units)}</td><td class="num optional">${p.change==null?'—':pc(p.change)}</td>`}
@@ -1174,7 +1184,7 @@ function planDetails(p,r){
   if(tc&&p.profit>0&&p.econProfit<=0)notes.push('按 '+cfg.hourlyGold+' 金/小时计，预计耗时 '+dur(p.timeSec)+' 折合时间成本 '+exact(p.timeCost)+'，已高于账面净利。');
   if(!p.vendor&&(tc?p.econStress<0:p.stress<0))notes.push('降价 '+cfg.shock+'% '+(tc?'扣时后':'')+'将亏损 '+exact(-(tc?p.econStress:p.stress))+'。');
   const subBlock=p.subcrafts?.length?`<details><summary>展开自制步骤（${p.subcrafts.length}）与原始采购（${p.rawMats.length}）</summary>
-    ${p.subcrafts.map(s=>line(`<span class="inline-item">${miniPic(s.id,{spell:s.spell})}<span>制作 ${esc(s.name)} × ${count(s.qty)}</span></span>`,esc(s.prof)+' '+s.runs+' 次 · '+exact(s.cost))).join('')}
+    ${p.subcrafts.map(s=>line(`<span class="inline-item">${miniPic(s.id,{spell:s.spell})}<span>制作 ${esc(s.name)} × ${count(s.qty)}</span></span>`,esc(s.prof)+' '+s.runs+' 次 '+craftPerRun(s)+' · '+exact(s.cost))).join('')}
     <div style="border-top:1px solid var(--edge);margin-top:8px;padding-top:4px">
     ${p.rawMats.map(m=>line(`<span class="inline-item">${miniPic(m.id)}<div>${esc(m.name)} × ${count(m.need)}<br><small>${esc(matText(m))}</small></div></span>`,exact(m.cost))).join('')}
     </div></details>`:'';
@@ -1196,6 +1206,7 @@ function planDetails(p,r){
     ${!p.vendor&&p.altVendor>0?line('直接卖店备选净利',exact(p.altVendor)):''}
     ${p.cd>0&&p.cdDaily?line('折合每 24 小时净利',exact(p.cdDaily)):''}
     ${p.grade?line('日均销量参考 · '+p.grade+'级',count(p.dailySold)+' 件/日'+(p.days!=null?'（本单占 '+count(p.days*100)+'%）':'')):''}
+    ${craftPerRun(p)?line('单次制作耗时',craftPerRun(p)+' × '+p.runs+' 次 = '+craftDuration(p.castSec*p.runs)):''}
     ${line('预计实操耗时'+(tBreak?'<br><small>'+esc(tBreak)+'</small>':''),dur(p.timeSec))}
     ${line(p.cd>0?'冷却折合时薪（按 '+cdText(p)+' 周期）':'折合时薪',gphCash(p.gph))}
     ${p.cd>0&&p.activeGph!=null?line('单次实操效率<br><small>仅按操作耗时折算，受冷却限制不可连做</small>',gphCash(p.activeGph)):''}
@@ -1279,6 +1290,7 @@ function shoppingList(){
   const lines=[marketName(snap)+' '+fmt(snap.observedAt)+' '+r.name+' #'+r.id];
   if(p.vendor)lines.push('游戏内核价 /fah price '+r.id);
   if(p.prof){
+    if(craftPerRun(p))lines.push('制作读条 '+craftPerRun(p)+' × '+p.runs+' 次 = '+craftDuration(p.castSec*p.runs));
     lines.push(p.convert?'精华拆合 · '+p.convert+'，'+p.runs+' 次':p.prof+' '+p.skill+'，制作 '+p.runs+' 次'+(p.cd?'，冷却 '+cdText(p):''));
     const rs=detail?.recipeSource||p.learn;
     if(rs){
@@ -1296,7 +1308,7 @@ function shoppingList(){
       }
     }
     if(p.subcrafts?.length){
-      lines.push('【中间自制】',...p.subcrafts.map(s=>s.name+' × '+s.qty+'（'+s.prof+' '+s.runs+' 次） '+exact(s.cost)));
+      lines.push('【中间自制】',...p.subcrafts.map(s=>s.name+' × '+s.qty+'（'+s.prof+' '+s.runs+' 次 '+craftPerRun(s)+'） '+exact(s.cost)));
       lines.push('【原始采购】',...p.rawMats.map(m=>m.name+' × '+m.need+'（'+matText(m)+'） '+exact(m.cost)));
     }else lines.push(...p.mats.map(m=>m.name+' × '+m.need+'（'+matText(m)+'） '+exact(m.cost)));
   }else lines.push('买入 '+p.qty+' 件，单价上限 '+exact(buyLimit(p)));

@@ -12,9 +12,9 @@ ROOT = TOOLS.parent
 CACHE = ROOT / '.build-cache'
 DIST = ROOT / 'dist'
 MODULES = """ah_prices assistant atlas build_db character creatures enchants encyclopedia engine export halls
-             importer item_prices keybinds leveling market paths raid_guides raid_prices server sync_tips t05 update_raid_prices wow3d""".split()
+             importer item_prices keybinds leveling market paths raid_guides raid_prices server sync_tips t05 update_raid_prices voice_chat wow3d""".split()
 BACKEND = '__init__ casc_reader db2_parser detector exporter schema'.split()
-PAGES = 'atlas char db gear history keybinds leveling raids talents tooltip'.split()
+PAGES = 'atlas char db gear history keybinds leveling raids talents tooltip voice'.split()
 FILES = (
     [f'{name}.py' for name in MODULES]
     + [f'vendor/wowdb/backend/{name}.py' for name in BACKEND]
@@ -32,7 +32,10 @@ def read_source(path):
     # Refuse symlinks, including an unexpected link to a SavedVariables file.
     if path.resolve() != path or not path.is_file():
         raise ValueError(f'缺少文件或文件是链接：{path}')
-    data = path.read_bytes().replace(b'\r\n', b'\n')
+    data = path.read_bytes()
+    if path.suffix == '.ico':
+        return data
+    data = data.replace(b'\r\n', b'\n')
     if path.suffix == '.py':
         compile(data, path.name, 'exec')
     if path.name == 'ForeverAH.lua' and not data.startswith(b'local addon, ns = ...'):
@@ -76,6 +79,10 @@ def package(platform, rows, output):
     if sorted(r[0] for r in selected) != [f'aarch64-{suffix}', f'x86_64-{suffix}']:
         raise ValueError('运行时清单不完整')
     files = {'app/' + name: read_source(ROOT / name) for name in FILES}
+    if platform == 'Windows':
+        for name in ('voice/Voice.cs', 'voice/Voice.ico', 'addon/WeTypeChat/Bindings.xml',
+                     'addon/WeTypeChat/WeTypeChat.lua', 'addon/WeTypeChat/WeTypeChat.toc'):
+            files['app/' + name] = read_source(ROOT / name)
     files['app/deploy.py'] = read_source(TOOLS / 'deploy.py')
     files['packaging/run.' + ext] = read_source(TOOLS / ('run.' + ext))
     files['packaging/runtimes.txt'] = ''.join(' '.join(row) + '\n' for row in selected).encode()

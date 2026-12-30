@@ -158,8 +158,8 @@ class TradingTests(unittest.TestCase):
         # Raw ore #1: 2 units at 10c, 10 units at 50c.
         # Bar #2 crafted from 2 ore #1; AH bar #2 is 200c (or 40c when liquid).
         # Final #3 needs 1 ore #1 + 1 bar #2 (total 3 ore #1 -> 10+10+50 = 70c, NOT 10+20+10=40c!).
-        r_bar = dict(spell=10,output=2,mats=[(1,2)],prof='锻造',skill=1,yieldMin=1,cd=0,cdGroup='')
-        r_fin = dict(spell=11,output=3,mats=[(1,1),(2,1)],prof='锻造',skill=1,yieldMin=1,cd=0,cdGroup='')
+        r_bar = dict(spell=10,output=2,mats=[(1,2)],prof='锻造',skill=1,yieldMin=1,cd=0,cdGroup='',castSec=3)
+        r_fin = dict(spell=11,output=3,mats=[(1,1),(2,1)],prof='锻造',skill=1,yieldMin=1,cd=0,cdGroup='',castSec=5.125)
         book = {
             1: dict(id=1,name='矿',cls=7,levels=levels((10,2),(50,10)),low=10,q1=50,lots=10,units=12,sell=0,variants=[],history=[]),
             2: dict(id=2,name='锭',cls=7,levels=levels((200,50)),low=200,q1=200,lots=20,units=50,sell=0,variants=[],history=[]),
@@ -168,6 +168,8 @@ class TradingTests(unittest.TestCase):
         cfg = dict(ZERO_TIME, subcraft='same', batches=1)
         plans = engine.analyze(book, {}, [r_bar, r_fin], {}, cfg)
         fin = next(p for p in plans if p['id']==3 and p['kind']=='craft')
+        self.assertEqual((fin['castSec'], fin['castEstimated']), (5.125, False))
+        self.assertEqual(fin['subcrafts'][0]['castSec'], 3)
         self.assertEqual(fin['cost'], 70)
         self.assertEqual(sum(m['cost'] for m in fin['mats']), 70)
         self.assertEqual(sum(m['cost'] for m in fin['rawMats']), 70)

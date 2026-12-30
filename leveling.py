@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 
+import build_db
 import engine
 from item_prices import no_vendor_ids, sell_price
 from paths import BASE, DB, PROF
@@ -276,7 +277,8 @@ class Catalog:
             self.guides = _as_dict(_extract_section(txt, '    levelingGuides = {'))
             self.gathering = _as_dict(_extract_section(txt, '    gatheringGuides = {'))
             self.fishing = _as_dict(_extract_section(txt, '    fishingGuides = {'))
-        for slug, _, _, _, fname in PROF_META:
+        casts = build_db.spell_cast_seconds()
+        for slug, prof, _, _, fname in PROF_META:
             if not fname:
                 continue
             path = PROF / 'Recipes' / fname
@@ -307,6 +309,7 @@ class Catalog:
                 rod_req = max((ROD_TIER.get(t, 0) for t in tools), default=0)
                 item = dict(
                     spell=sid, slug=slug, trainingCost=_training_cost({}, rec),
+                    prof=prof, castSec=casts.get(sid),
                     name=self.spell_name(sid),
                     kind=rec['outputKind'],
                     output=int(rec.get('outputItemID') or 0),
@@ -1162,6 +1165,7 @@ def item_tooltip(cat, iid, faction, book=None, spell=None, watchlist=None, db_it
         mats = [dict(id=mi, name=cat.item_name(mi, book), qty=mn) for mi, mn in rec.get('mats', ())]
         craft_info = dict(
             spell=rec['spell'], prof=prof_name, skill=rec.get('learnedAt', 0),
+            **engine.craft_timing(rec, cat.db_items),
             yieldMin=rec.get('yieldMin', 1), cd=rec.get('cd', 0),
             station=cat.station_name(rec['station']) if rec.get('station') else '',
             specReq=cat.spell_name(rec['spec']) if rec.get('spec') else '',
@@ -1181,6 +1185,7 @@ def item_tooltip(cat, iid, faction, book=None, spell=None, watchlist=None, db_it
         out['craft'] = craft_info
     elif spell_id is not None and spell_id < 0:
         out['craft'] = dict(spell=spell_id, prof='附魔', skill=0, convert=True,
+                            **engine.craft_timing(dict(convert=True)),
                             learn=recipe_source(cat, spell_id, faction, book, full=False))
     elif cat and cls_id == 9:
         # Recipe scroll not matched to a live recipe (e.g. enchants/books): still show vendor/drop hint if known.
@@ -1518,6 +1523,53 @@ def _buy_depth_or_est(iid, qty, book, offers):
     return paid or 0, avail, paid or 0, 0, short
 
 
+def _step_timing(rec, crafts, cat):
+    timing = engine.craft_timing(rec, cat.db_items)
+    return dict(**timing, craftSec=round(crafts * timing['castSec'], 3))
+
+
+def _stage_times(steps, start, target, cat, overtime, ranks):
+    """Split each planned batch at profession caps without rounding up twice."""
+    names = {r['cap']: r['name'] for r in ranks}
+    stages = [dict(start=max(start, cap - 75), end=min(target, cap), name=names.get(cap, ''),
+                   crafts=0, craftSec=0, gapPoints=0)
+              for cap in range(75, CAP + 1, 75) if start < cap and target > cap - 75 and target > start]
+    for step in steps:
+        a, b = step['start'], step['end']
+        if step['kind'] == 'rod':
+            # A tool upgrade consumes one cast even though it grants no skill.
+            stage = next((s for s in stages if s['start'] <= a < s['end']), stages[-1])
+            stage['crafts'] += step['crafts']
+            stage['craftSec'] += step['craftSec']
+            continue
+        parts = [s for s in stages if s['start'] < b and s['end'] > a]
+        if step['kind'] == 'gap':
+            for s in parts:
+                s['gapPoints'] += min(b, s['end']) - max(a, s['start'])
+            continue
+        # Each point needs at least one craft. Distribute extra attempts in
+        # proportion to expected failures at each skill, including green points.
+        extra = step['crafts'] - (b - a)
+        failures = []
+        if len(parts) > 1 and extra:
+            rec = cat.recipes_by_spell[step['spell']]
+            failures = [1 / skill_up_prob(rec, skill, overtime) - 1 for skill in range(a, b)]
+        total = sum(failures)
+        assigned = 0
+        for s in parts:
+            pts = min(b, s['end']) - a
+            cumulative = step['crafts'] if a + pts == b else pts
+            if a + pts < b and total:
+                cumulative += round(extra * sum(failures[:pts]) / total)
+            n = cumulative - assigned
+            s['crafts'] += n
+            s['craftSec'] += n * step['castSec']
+            assigned = cumulative
+    for s in stages:
+        s['craftSec'] = round(s['craftSec'], 3)
+    return stages
+
+
 def _segment_alts(cat, recipes, learn_map, unit_prices, rec_est, chosen_sid,
                   a, b, max_rod, is_ench, overtime, reserve, limit=3):
     pts = b - a
@@ -1548,6 +1600,7 @@ def _segment_alts(cat, recipes, learn_map, unit_prices, rec_est, chosen_sid,
         li = learn_map[sid]
         est = round(net_u * cnt + li['cost'])
         alts.append(dict(spell=sid, name=rec['name'], crafts=cnt, expCrafts=exp_c, safeCrafts=safe_c,
+                         **_step_timing(rec, cnt, cat),
                          estNet=est, learnLabel=li['label'], learnCost=li['cost'],
                          colorStart=diff_color(rec, a), colorEnd=diff_color(rec, b - 1)))
     alts.sort(key=lambda x: x['estNet'])
@@ -1635,6 +1688,7 @@ def _materialize_route(cat, slug, ops, recipes, learn_map, unit_prices, rec_est,
             outputQty=out_qty, icon=cat.item_icon(out_id, book) if out_id else 0,
             quality=cat.item_quality(out_id, book) if out_id else 1,
             crafts=crafts, expCrafts=exp_c, expFloat=round(exp_f, 1), safeCrafts=safe_c,
+            **_step_timing(rec, crafts, cat),
             colors=colors, yellow=rec['yellow'], green=rec['green'], grey=rec['grey'],
             learnedAt=rec['learnedAt'],
             station=cat.station_name(rec['station']) if rec['station'] else '',
@@ -1742,6 +1796,7 @@ def _materialize_route(cat, slug, ops, recipes, learn_map, unit_prices, rec_est,
         learn_total += li['cost']
         recipes_list.append(dict(
             spell=st['spell'], name=st['name'], at=st['start'],
+            castSec=st['castSec'], castEstimated=st['castEstimated'],
             tier=li['tier'], label=li['label'], cost=li['cost'],
             itemId=li.get('itemId', 0), itemName=li.get('itemName', ''),
             npcs=li.get('npcs', []), detail=li.get('detail', ''),
@@ -1757,6 +1812,8 @@ def _materialize_route(cat, slug, ops, recipes, learn_map, unit_prices, rec_est,
             materials=mat_total, learn=learn_total, tools=tools_cost, books=books_cost,
             gross=gross_total, recovery=rec_total, net=gross_total - rec_total,
             crafts=sum(s['crafts'] for s in steps if s['kind'] != 'gap'),
+            craftSec=round(sum(s.get('craftSec', 0) for s in steps), 3),
+            castEstimated=any(s.get('castEstimated') for s in steps),
             shortages=shortages, gapPoints=gap_points,
         ),
         totalRawNeed=dict(total_raw_need),
@@ -2059,6 +2116,7 @@ def plan_profession(cat, book, market_offers, watchlist, slug, opts=None, includ
         chosen = price(ops, target, prices, init_rod, include_alts and not use_guide)
 
     chosen.pop('totalRawNeed', None)
+    chosen['stageTimes'] = _stage_times(chosen['steps'], start, target, cat, overtime, chosen['ranks'])
     compare = None
     if target == requested and baseline and baseline['totals']['gapPoints'] == 0 and chosen['totals']['gapPoints'] == 0:
         b_net = baseline['totals']['net']
@@ -2121,6 +2179,7 @@ def overview(cat, book, market_offers, watchlist, opts=None):
                 target=p['target'],
                 net=t['net'], gross=t['gross'], recovery=t['recovery'],
                 crafts=t['crafts'], shortages=t['shortages'], gapPoints=t['gapPoints'],
+                craftSec=t['craftSec'], castEstimated=t['castEstimated'],
                 save=(p['compare']['save'] if p.get('compare') else None),
                 savePct=(p['compare']['savePct'] if p.get('compare') else None),
                 steps=sum(1 for s in p['steps'] if s['kind'] != 'gap'),

@@ -1,0 +1,3 @@
+<Bindings>
+    <Binding name="WETYPECHAT_HOLD" header="WETYPECHAT" runOnUp="true">WeTypeChat_Key(keystate)</Binding>
+</Bindings>

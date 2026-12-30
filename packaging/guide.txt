@@ -10,6 +10,10 @@
   物品提示按来源显示金团成交区间和均价，并显示配装排名。装有 DungeonsForever 时可同步兑换关系。按住 Shift 再查看物品可展开其他职业和兑换选项。
   输入 /gvt 查看同步时间。金脉有排名时会隐藏 GearInsight 的 60 级 BiS 和 DungeonsForever 的中文推荐档位，输入 /gvt old 切换。网页「更新网络价格」也会同步插件。请勿转发包含本机成交统计的 Data.lua。
 
+微信输入法语音快聊（仅 Windows 本机）
+  在微信输入法中将按住说话设为 Alt + S，并先试用一次。点金脉右上角麦克风，选择「安装并启动」。首次安装后重启游戏，启用 WeTypeChat。
+  游戏中按住 Alt + S 说话，松开后自动向上次的聊天频道提交文字。公共频道及副本外的说话、大喊受限。可在麦克风菜单中暂停、继续或设置登录自启。关掉网页后托盘程序仍可使用。
+
 可选插件
   退出游戏后双击 Install-Addons.{ext}，可安装包内的 ForeverAH 和 GoldveinSync。已存在的同名目录会跳过。此操作会写入所选无限服的 Interface/AddOns，不会写入 WTF。也可手动复制 app/addon 下的 ForeverAH 和 GoldveinSync 文件夹。
   启动游戏，在角色选择界面启用插件。打开拍卖行输入 /fah 并 /reload 可自动导入本机完整挂单深度；未扫码的区服也可直接查看网络 AH 行情。

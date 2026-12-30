@@ -8,7 +8,7 @@ Supports native in-game `GIGP1` (gear plan) and `GIF2` (talent build) codecs.
 from __future__ import annotations
 
 import base64
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from itertools import chain
 import json
@@ -19,16 +19,20 @@ import sys
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 import zlib
 
+import enchants
 import encyclopedia as enc
+import engine
 import leveling
 import market
 from paths import BASE, CLIENT, ROOT
 
 HALLS_CACHE = BASE / 'data' / 'wow_halls.json'
-HALLS_SCHEMA_VER = 8
+HALLS_SCHEMA_VER = 9
 ADDONS = CLIENT / 'Interface' / 'AddOns'
+GEAR_SCORE_DATA = ADDONS / 'DungeonsForeverGear' / 'Core' / 'Data' / 'Data_GearScore.lua'
 PVP_DIR = ADDONS / 'DungeonsForeverPvP' / 'Core'
 PVP_SETS = PVP_DIR / 'Data' / 'Data_PvPSets.lua'
 PVP_RANKS = PVP_DIR / 'Data' / 'Data_PvPRanks.lua'
@@ -213,7 +217,7 @@ STAT_ID_TO_KEY = {
     16: 'hit', 17: 'hit', 18: 'shit',
     19: 'crit', 20: 'crit', 21: 'scrit',
     28: 'haste', 29: 'haste', 30: 'haste',
-    31: 'hit', 32: 'crit', 36: 'haste', 37: 'hit',
+    31: 'hit', 32: 'crit', 36: 'haste', 37: 'expertise',
     38: 'ap', 39: 'rap', 41: 'heal', 42: 'spdmg',
     43: 'mp5', 45: 'sp', 46: 'hp5', 47: 'pen', 48: 'blockv', 50: 'armor',
     84: 'sd_holy', 85: 'sd_fire', 86: 'sd_nature',
@@ -228,6 +232,7 @@ RATING_DIVISORS = {
 
 # Raid keywords in gear_src indicating P1/raid-only drops (excluded from Pre-Raid & leveling)
 RAID_SRC_KW = ('海加尔峰', '兽穴深处', '奥妮克希亚', '熔火之心', '黑翼之巢', '纳克萨玛斯', '安其拉', '祖尔格拉布', '团本', 'T1')
+_PLACEHOLDER = re.compile(r'\b(?:qa|test|ph|dep|deprecated|placeholder)\b|测试|未使用|废弃|^物品 #', re.I)
 
 # ---------- Native GearInsight GIGP1 & GIF2 Codecs ----------
 
@@ -848,38 +853,37 @@ def _parse_effect_stats(effects: list) -> dict[str, float]:
     return out
 
 
-def _score_item_for_spec(item: dict, w: dict[str, float], sg_st: dict[str, float] | None,
-                         cdef: dict, sdef: dict, slot: str) -> float:
-    """Compute spec-weighted item score using authoritative Infinite 1.60.1 stats (fallback to SpecGearData)."""
-    sc = 0.0
-    has_enc = bool(item['stats'] or item['eff_stats'] or item['armor'] > 0 or item['dps'] > 0)
-    if has_enc:
-        if item['armor'] > 0:
-            sc += item['armor'] * w.get('armor', 0.0)
-        if item['dps'] > 0:
-            dk = 'dps_r' if (slot == 'ranged' or item['inv_type'] in (15, 25, 26)) else 'dps_m'
-            sc += item['dps'] * w.get(dk, 0.0)
-        for st_id, val in item['stats']:
-            sk = STAT_ID_TO_KEY.get(st_id)
-            if not sk:
-                continue
-            adj = val / RATING_DIVISORS[st_id] if st_id in RATING_DIVISORS else float(val)
-            # Spell power / crit / hit mapping for caster vs physical specs
-            if sk == 'crit' and 'scrit' in w and 'crit' not in w:
-                sk = 'scrit'
-            elif sk == 'hit' and 'shit' in w and 'hit' not in w:
-                sk = 'shit'
-            sc += adj * w.get(sk, 0.0)
-        for ek, ev in item['eff_stats'].items():
-            sc += ev * w.get(ek, 0.0)
-    elif sg_st:
-        for k, v in sg_st.items():
-            if k == 'dps':
-                dk = 'dps_r' if (slot == 'ranged' or item['inv_type'] in (15, 25, 26)) else 'dps_m'
-                sc += v * w.get(dk, 0.0)
-            else:
-                sc += v * w.get(k, 0.0)
+def _stat_key(key, w):
+    if key in ('crit', 'hit') and key not in w and 's' + key in w:
+        return 's' + key
+    return key
 
+
+def _passive_stats(effects):
+    # Temporary and conditional bonuses use their spec equivalents instead.
+    conditional = ('击中时', '被击中', '有几率', '可能', '有时', '持续', '对亡灵', '对恶魔',
+                   '副手攻击', '宠物的', '在废土区域', '闪电箭的')
+    return _parse_effect_stats([ef for ef in effects if ef[0] == '装备'
+                                and not any(kw in ef[1] for kw in conditional)])
+
+
+def _item_points(item, w, sg_st, cdef, sdef, slot, *, pvp=False):
+    """Return uncapped points and the hit percentage already included in them."""
+    sc = 0.0
+    hit = 0.0
+    dk = 'dps_r' if slot == 'ranged' or item['inv_type'] in (15, 25, 26) else 'dps_m'
+    if item['stats'] or item['eff_stats'] or item['armor'] or item['dps']:
+        sc = item['armor'] * w.get('armor', 0) + item['dps'] * w.get(dk, 0)
+        numeric = ((STAT_ID_TO_KEY.get(k), v / RATING_DIVISORS.get(k, 1)) for k, v in item['stats'])
+        stats = chain(numeric, item['eff_stats'].items())
+    else:
+        stats = (sg_st or {}).items()
+    for key, value in stats:
+        key = dk if key == 'dps' else _stat_key(key, w)
+        if key in ('hit', 'shit') and key in w:
+            hit += value
+        else:
+            sc += value * w.get(key, 0)
     # Slight preference for weapon style matching spec (e.g. 2H for Arms/Ret/Enh, slow 1H for Combat)
     if slot == 'main':
         style = sdef['style']
@@ -891,12 +895,154 @@ def _score_item_for_spec(item: dict, w: dict[str, float], sg_st: dict[str, float
     if slot in ('head', 'shoulder', 'chest', 'wrist', 'hands', 'waist', 'legs', 'feet'):
         if sdef['role'] == 'tank' and item['class_id'] == 4 and item['subclass_id'] < cdef['armorMax']:
             sc *= 0.82
-    # Add tiny ilvl/quality tiebreaker so items with proc-only trinkets still rank sensibly
-    if sc <= 0 and slot in ('trinket', 'ranged'):
+    # Keep hit separate from style multipliers so a capped point is worth zero.
+    sc += hit * (w.get('hit') or w.get('shit', 0))
+    # Preserve the PvP utility fallback for insignias. In PvE an unvalued
+    # effect must not outscore real stats just because it has tooltip text.
+    if pvp and sc <= 0 and slot in ('trinket', 'ranged'):
         sc = item['ilvl'] * 0.4 + item['quality'] * 3.0 + (8.0 if item['effects'] else 0.0)
     else:
         sc += item['ilvl'] * 0.12 + item['quality'] * 0.8
-    return round(sc, 2)
+    return sc, hit
+
+
+_DF_STATS = {
+    'STAMINA': 'sta', 'STRENGTH': 'str', 'AGILITY': 'agi', 'INTELLECT': 'int', 'SPIRIT': 'spi',
+    'ATTACK_POWER': 'ap', 'RANGED_ATTACK_POWER': 'rap', 'SPELL_POWER': 'sp',
+    'SPELL_DAMAGE_DONE': 'spdmg', 'SPELL_HEALING_DONE': 'heal', 'HOLY_SPELL_POWER': 'sd_holy',
+    'MANA_REGENERATION': 'mp5', 'HIT_PCT': 'hit', 'CRIT_PCT': 'crit', 'BLOCK_PCT': 'block',
+    'DEFENSE_SKILL_RATING': 'def', 'ARMOR_BONUS': 'armor', 'EXPERTISE_PCT': 'expertise',
+}
+
+
+def _bonus_points(stats, w):
+    return sum(v * w.get(_stat_key(_DF_STATS.get(k), w), 0) for k, v in stats.items())
+
+
+def _hit_caps(cdef, spec, w, data):
+    """Level 60 DungeonsForeverGear caps minus the spec's assumed talent hit."""
+    key = cdef['slug'] + ':' + spec['df']
+    talent = data.get('talentHit', {}).get(key, {})
+    if w.get('shit'):
+        return (17 - talent.get('spell', 0),)
+    if not w.get('hit'):
+        return ()
+    if cdef['id'] == 'HUNTER':
+        return (8 - talent.get('ranged', 0),)
+    melee = 8 - talent.get('melee', 0)
+    if spec['style'] == 'dw':
+        return melee, 27 - talent.get('white', 0)
+    if cdef['id'] in ('PALADIN', 'SHAMAN'):
+        return melee, 17 - talent.get('spell', 0)
+    return (melee,)
+
+
+class _Candidate(NamedTuple):
+    iid: int
+    ilvl: int
+    inv: int
+    tag: str
+    points: float
+    hit: float
+    proc: float
+    set_id: int
+
+
+class _BisScoring:
+    def __init__(self, cdef, spec, w, data, unique):
+        self.weight = w.get('hit') or w.get('shit', 0)
+        self.caps = _hit_caps(cdef, spec, w, data)
+        self.set_of = data.get('setOf', {})
+        self.unique = unique
+        self.effects = {}
+        self.sets = {}
+        for iid, row in data.get('effects', {}).items():
+            effect = row.get(cdef['id'], {}).get(spec['df'])
+            if effect:
+                self.effects[iid] = {hand: _bonus_points(stats, w) for hand, stats in effect.items()}
+        for sid, row in data.get('sets', {}).items():
+            tiers = row.get(cdef['id'], {}).get(spec['df'])
+            if tiers:
+                # Each tier already includes all earlier bonuses.
+                self.sets[sid] = [(n, _bonus_points(st, w), st.get('HIT_PCT', 0))
+                                  for n, st in sorted(tiers.items(), reverse=True)]
+
+    def candidate(self, it, slot, tag, points, hit):
+        effects = self.effects.get(it['id'], {})
+        proc = effects.get('o') if slot == 'off' else None
+        if proc is None:
+            proc = effects.get('s', 0)
+        return _Candidate(it['id'], it['ilvl'], it['inv_type'], tag, points, hit, proc,
+                          self.set_of.get(it['id'], it['set_id']))
+
+    def tier(self, sid, count):
+        for n, points, hit in self.sets.get(sid, ()):
+            if count >= n:
+                return points, hit
+        return 0, 0
+
+    def context(self, others):
+        counts = Counter(it.set_id for it in others if it.set_id in self.sets)
+        hit = sum(it.hit for it in others)
+        hit += sum(self.tier(sid, n)[1] for sid, n in counts.items())
+        return counts, hit
+
+    def score(self, item, ctx):
+        if ctx is None:
+            return round(item.points + item.proc, 2), 0, 0
+        counts, hit = ctx
+        bonus = extra_hit = 0
+        if item.set_id in self.sets:
+            n = counts[item.set_id]
+            before, old_hit = self.tier(item.set_id, n)
+            after, new_hit = self.tier(item.set_id, n + 1)
+            bonus, extra_hit = after - before, new_hit - old_hit
+        # Dual wield and hybrid specs retain half weight until their second cap.
+        lost = 0
+        if self.caps and (item.hit or extra_hit):
+            lost = self.weight * sum(max(0, item.hit + extra_hit - max(0, cap - hit))
+                                     for cap in self.caps) / len(self.caps)
+        return round(item.points + item.proc + bonus - lost, 2), bonus, lost
+
+    def rank(self, pools, stage):
+        """Re-evaluate each slot against the other default picks until stable."""
+        picks = {}
+        ranked = {}
+        at_cap = stage in ('p1', 'pre')
+        for _ in range(12 if at_cap else 1):
+            previous = picks.copy()
+            for slot, candidates in pools.items():
+                paired = slot in ('finger', 'trinket')
+                others = [it for key, group in picks.items() if key != slot for it in group]
+                ctx = two_hand_ctx = self.context(others) if at_cap else None
+                if at_cap and slot == 'main' and picks.get('off'):
+                    two_hand_ctx = self.context([it for key, group in picks.items()
+                                                if key not in ('main', 'off') for it in group])
+                partners = picks.get(slot, ()) if paired else ()
+                # Rings and trinkets share a list. Keep the best other item
+                # equipped without ever evaluating a candidate against itself.
+                with_partner = [self.context(others + [it]) for it in partners]
+                rows = []
+                for it in candidates:
+                    ref = two_hand_ctx if it.inv == 17 else ctx
+                    if with_partner:
+                        idx = int(it.iid == partners[0].iid)
+                        if idx < len(with_partner):
+                            ref = with_partner[idx]
+                    score, bonus, lost = self.score(it, ref)
+                    rows.append((score, it, bonus, lost))
+                rows.sort(key=lambda row: (-row[0], -row[1].ilvl, row[1].iid))
+                ranked[slot] = rows
+                picks[slot] = tuple(row[1] for row in rows[:2 if paired else 1])
+                if slot == 'off' and picks.get('main'):
+                    main = picks['main'][0]
+                    if main.inv == 17:
+                        picks[slot] = ()
+                    elif main.iid in self.unique:
+                        picks[slot] = tuple(row[1] for row in rows if row[1].iid != main.iid)[:1]
+            if picks == previous:
+                break
+        return ranked
 
 
 def _item_eligible(item: dict, cdef: dict, sdef: dict, slot: str, stage: str,
@@ -906,7 +1052,7 @@ def _item_eligible(item: dict, cdef: dict, sdef: dict, slot: str, stage: str,
     if iid in block_ids or iid in unavail_ids:
         return False
     nm = item['name']
-    if not nm or 'QA' in nm or 'Test' in nm or '测试' in nm or nm.startswith('物品 #'):
+    if not nm or _PLACEHOLDER.search(nm):
         return False
 
     # Class lock check (GearCls bitmask + item set class ownership)
@@ -1044,7 +1190,7 @@ def _pvp_slots(candidates, gear, df, set_locks, cdef, spec, weights, item_stats)
             if (priority == 2 and slot != 'trinket') or (slot in ('main', 'off') and it['inv_type'] != 14):
                 if not _loot_reason(it, spec, w, fallback):
                     continue
-            score = _score_item_for_spec(it, w, fallback, cdef, spec, slot)
+            score = round(_item_points(it, w, fallback, cdef, spec, slot, pvp=True)[0], 2)
             # Prefer the faster off-hand when military weapons have identical stats.
             delay = it['delay_ms'] if slot == 'off' and spec['style'] == 'dw' else 0
             pools[slot].append((priority, -score, -it['ilvl'], delay, iid, tag))
@@ -1498,6 +1644,7 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
     gi_ench_spec, gi_ench_dict = _parse_gi_enchants()
     sg_weights, sg_item_st = _parse_spec_gear_data()
     gi_stat_thr = _parse_gi_stat_thr()
+    score_data = enc._parse_lua_var(GEAR_SCORE_DATA, 'ns.GearScoreData =') or {}
     df = _parse_df_bis_extras()
     sp_icons = _extract_spell_icons_from_casc()
 
@@ -1554,7 +1701,7 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
                 inv_type=int(r['inv_type']),
                 stats=json.loads(r['stats_json'] or '[]'),
                 armor=int(r['armor']), dps=float(r['dps']), delay_ms=int(r['delay_ms']),
-                effects=effs, eff_stats=_parse_effect_stats(effs),
+                effects=effs, eff_stats=_passive_stats(effs),
                 set_id=int(r['set_id']), gear_src=r['gear_src'] or '',
                 has_src=bool(r['has_drops'] or r['has_vendors'] or r['has_quests'] or r['has_craft']),
             )
@@ -1604,24 +1751,18 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
             loot_ranks[cid, sid] = ranks, curated
             w = sg_weights.get(cid, {}).get(sdef['sg'], {})
             df_rk_spec = (df['bis_rank'].get(cdef['slug']) or {}).get(sdef['df']) or {}
+            scoring = _BisScoring(cdef, sdef, w, score_data, df['gear_uni'])
 
             for stage in STAGE_IDS:
                 stage_slots: dict[str, list[list]] = {}
+                pools = {}
                 for pk in pool_keys:
-                    # 1. Gather curated BiS seeds (ordered by authority)
-                    curated_entries: list[tuple[int, str]] = []
-                    seen: set[int] = set()
+                    # Recommendations are labels only. Every candidate passes
+                    # the same eligibility checks and participates in the full sort.
+                    tags = {}
 
                     def add_seed(iid: int, tag: str):
-                        if iid in seen or iid not in gear_by_id:
-                            return
-                        if iid in df['bis_block'] or iid in df['unavail_ids']:
-                            return
-                        # Ensure curated seed actually fits slot inv_type
-                        if gear_by_id[iid]['inv_type'] not in SLOT_INV_TYPES[pk]:
-                            return
-                        seen.add(iid)
-                        curated_entries.append((iid, tag))
+                        tags.setdefault(iid, tag)
 
                     if stage in ('p1', 'pre'):
                         for iid in gi_bis[stage].get(cid, {}).get(sid, {}).get(pk, ()):
@@ -1641,33 +1782,29 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
                             for iid in df['low_bis'][stage].get(cid, {}).get(lkey, {}).get(pk, ()):
                                 add_seed(iid, '阶段精选')
 
-                    # 2. Score eligible candidates to fill cleanly up to Top 10
-                    scored_cands: list[tuple[float, int]] = []
+                    candidates = pools[pk] = []
                     for it in items_by_pool[pk]:
-                        if it['id'] in seen:
-                            continue
                         if not _item_eligible(it, cdef, sdef, pk, stage, df['gear_cls'],
                                               set_class_lock, df['bis_block'], df['unavail_ids'], raid_item_ids):
                             continue
-                        sc = _score_item_for_spec(it, w, sg_item_st.get(it['id']), cdef, sdef, pk)
-                        scored_cands.append((sc, it['id']))
-                    scored_cands.sort(key=lambda x: (-x[0], -gear_by_id[x[1]]['ilvl'], x[1]))
+                        allowed = set_specs.get(it['set_id'])
+                        if allowed and '全专精' not in allowed and sdef['name'].split('（')[0] not in allowed:
+                            continue
+                        points, hit = _item_points(it, w, sg_item_st.get(it['id']), cdef, sdef, pk)
+                        candidates.append(scoring.candidate(it, pk, tags.get(it['id'], '属性评分'), points, hit))
 
-                    # Keep the full position for drops before truncating the hall to ten.
-                    # A one-handed weapon may appear in both hand pools.
-                    ordered = chain(((iid, tag, None) for iid, tag in curated_entries),
-                                    ((iid, '属性评分', sc) for sc, iid in scored_cands))
+                # One order for the full dungeon list and the hall's top ten.
+                for pk, rows in scoring.rank(pools, stage).items():
                     top10 = []
-                    for rank, (iid, tag, sc) in enumerate(ordered, 1):
+                    for rank, (sc, item, bonus, lost) in enumerate(rows, 1):
+                        iid, tag = item.iid, item.tag
                         if rank <= 10:
-                            if sc is None:
-                                sc = _score_item_for_spec(gear_by_id[iid], w, sg_item_st.get(iid), cdef, sdef, pk)
-                            top10.append([iid, tag, sc])
+                            top10.append([iid, tag, sc, round(item.proc, 2), round(bonus, 2), round(lost, 2)])
                         if iid not in targets or (iid in raid_item_ids and stage != 'p1'):
                             continue
                         ranks[iid][stage] = min(rank, ranks[iid].get(stage, rank))
-                        if rank <= 10 and tag not in ('属性评分', '阶段精选'):
-                            curated.setdefault(iid, tag)
+                        if rank <= 10:
+                            curated.setdefault(iid, '专精特效' if item.proc else tag)
                     stage_slots[pk] = top10
                 gear_bis[cid][sid][stage] = stage_slots
 
@@ -1730,7 +1867,8 @@ class Halls:
                 return self._data
             need_build = not self.path.is_file() or any(
                 p.is_file() and p.stat().st_mtime_ns > self.path.stat().st_mtime_ns
-                for p in (enc.DB, PVP_SETS, PVP_RANKS, PVP_DIR / 'PvPUI.lua'))
+                for p in (enc.DB, enc.ENCYC_DB, GEAR_SCORE_DATA, ADDONS / 'GearInsight_Forever' / 'SpecGearData.lua',
+                          PVP_SETS, PVP_RANKS, PVP_DIR / 'PvPUI.lua'))
             data = None
             if not need_build:
                 try:
@@ -1944,7 +2082,39 @@ class Halls:
                                               linkType='item', linkId=iid))
         return out, sets_info
 
-    def gear_bis(self, cls: str, spec: str, stage: str = 'p1', book=None) -> dict:
+    def _price_enchants(self, rows, book, vendors, by_out, subcraft):
+        """Price one application from the same reagents as the linked spell page."""
+        # Scrolls use the enchanting spell. Kits and scopes have a separate crafting spell.
+        spells = {e['spellId'] for e in rows if e.get('scrollId')}
+        kits = {e['itemId'] for e in rows if e.get('itemId') and not e.get('scrollId')}
+        recipes = {}
+        with closing(self._enc._conn()) as con:
+            for field, ids in (('id', spells), ('crafted_item_id', kits)):
+                if not ids:
+                    continue
+                ph = ','.join('?' for _ in ids)
+                for r in con.execute(f"""SELECT id, crafted_item_id, crafted_qty_min, prof_name, reagents_json
+                                         FROM spells WHERE {field} IN ({ph}) AND reagents_json != '[]'
+                                         ORDER BY is_recipe DESC, id""", tuple(ids)):
+                    recipes.setdefault((field, r[field]), r)
+        for e in rows:
+            if e.get('questMats'):
+                e['questCash'] = enchants.quest_quote(e, book, vendors)['questCash']
+                continue
+            key = ('id', e['spellId']) if e.get('scrollId') else ('crafted_item_id', e['itemId'])
+            recipe = recipes.get(key)
+            if not recipe:
+                continue
+            e['recipeSpellId'] = recipe['id']
+            econ = engine.craft_economics(
+                json.loads(recipe['reagents_json']), recipe['crafted_item_id'], recipe['crafted_qty_min'],
+                book, self._enc._db_items, vendors, prof=recipe['prof_name'], spell=recipe['id'],
+                by_out=by_out, subcraft=subcraft,
+            )
+            e['craftCost'] = econ['unitCost']
+
+    def gear_bis(self, cls: str, spec: str, stage: str = 'p1', book=None, *,
+                 vendors=None, by_out=None, subcraft='same') -> dict:
         d = self.ensure_ready()
         cls_u = (cls or 'WARRIOR').upper()
         if cls_u not in CLASS_BY_ID:
@@ -1988,6 +2158,9 @@ class Halls:
                         e_rows.append({**ed, 'count': cnt, 'pct': pct})
                 if e_rows:
                     enchants_out[sk] = e_rows
+            if enchants_out:
+                self._price_enchants(list(chain.from_iterable(enchants_out.values())), book or {},
+                                     vendors or {}, by_out, subcraft)
 
         used_finger1 = 0
         used_trinket1 = 0
@@ -2001,6 +2174,8 @@ class Halls:
                 it = imap.get(iid)
                 if it:
                     ranked.append({**it, 'rank': rk, 'rankTag': tag, 'score': sc})
+                    if len(ent) >= 6:
+                        ranked[-1].update(procScore=ent[3], setScore=ent[4], hitLoss=ent[5])
             slots_out[sk] = ranked
 
             # Pick default BiS item for this slot (avoiding duplicate rings/trinkets & off-hand with 2H)
@@ -2020,7 +2195,8 @@ class Halls:
                 pick = pick or (ranked[1] if len(ranked) > 1 else (ranked[0] if ranked else None))
             elif sk == 'off':
                 if not main_is_2h and ranked:
-                    pick = ranked[0]
+                    main_id = default_loadout.get('main', {}).get('itemId')
+                    pick = next((i for i in ranked if i['id'] != main_id or not i.get('unique')), None)
             else:
                 pick = ranked[0] if ranked else None
 
@@ -2052,6 +2228,7 @@ class Halls:
             stage=stage,
             slots=slots_out,
             enchants=enchants_out,
+            hasMarket=bool(book),
             sets=sets_info,
             defaultLoadout=default_loadout,
             defaultCode=default_code,

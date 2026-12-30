@@ -100,6 +100,11 @@ def ah_lots(levels, quantity, offset=0, max_stack=1):
     return total_lots + ceil(rem / ms)
 
 
+def craft_timing(recipe, catalog=None):
+    return dict(castSec=recipe_cast_sec(recipe, catalog),
+                castEstimated=not recipe or recipe.get('castSec') is None)
+
+
 def recipe_cast_sec(recipe, catalog=None):
     """Per-run crafting cast duration in seconds based on Classic/Infinite WoW mechanics."""
     if not recipe:
@@ -115,7 +120,7 @@ def recipe_cast_sec(recipe, catalog=None):
         return 25.0 if prof == '炼金术' else 10.0
     oid = recipe.get('output')
     cls = (catalog.get(oid, {}).get('class_id', -1) if catalog and oid is not None else -1)
-    sk = int(recipe.get('skill') or 0)
+    sk = int(recipe.get('skill') or recipe.get('learnedAt') or 0)
     if prof == '烹饪':
         return 2.0
     if prof == '急救':
@@ -180,7 +185,8 @@ def _craft_prep_time(recipe, runs, mats, raw_mats, subcrafts, book, catalog, rec
         profs = {recipe['prof']}
         for s in subcrafts:
             srec = rec_map.get(s['spell']) if rec_map else None
-            craft_t += s['runs'] * (recipe_cast_sec(srec, catalog) if srec else 2.5)
+            s.update(craft_timing(srec, catalog))
+            craft_t += s['runs'] * s['castSec']
             profs.add(s['prof'])
         base_t += max(0, len(profs) - 1) * op_base
     used_mats = raw_mats if subcrafts else (mats or ())
@@ -1167,7 +1173,7 @@ def craft_plan(recipe, book, catalog, offers, cfg, budget,
                 continue
             extra = dict(spell=recipe['spell'], mats=mats, prof=recipe['prof'],
                          skill=recipe['skill'], cd=cd, cdGroup=cd_group,
-                         runs=count, yieldMin=size)
+                         runs=count, yieldMin=size, castSec=cast_sec, castEstimated=recipe.get('castSec') is None)
             if recipe.get('convert'):
                 extra['convert'] = recipe['convert']
             if not vendor:
@@ -1715,11 +1721,13 @@ def portfolio(plans, book, recipes, offers, cfg, catalog=None, prof='', include_
         t_cost = time_cost_copper(t_sec, cfg)
         gph, active_gph = _calc_gph(prof_c, t_sec, p.get('cd') or 0)
         sub_list = [
-            dict(spell=sp, id=iid, name=nm, prof=pr, runs=rn, qty=q, cost=c)
+            dict(spell=sp, id=iid, name=nm, prof=pr, runs=rn, qty=q, cost=c,
+                 **craft_timing(rec_by_spell.get(sp), catalog))
             for (sp, iid, nm, pr), (rn, q, c) in st['subs'].items()
         ]
         actions.append(dict(
             kind='craft', id=p['id'], spell=p['spell'], name=st['name'],
+            **craft_timing(rec_by_spell.get(p['spell']), catalog),
             prof=p['prof'], skill=p['skill'], runs=st['runs'], qty=st['qty'],
             slots=ceil(st['qty'] / st['maxStack']),
             vendor=p['vendor'], cost=st['cost'], target=p['target'],

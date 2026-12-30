@@ -28,6 +28,99 @@ class HallsTest(unittest.TestCase):
         self.assertEqual(resolved[272439]['sources'][0], src)
         self.assertIn(' 或 1 个神圣之光戒指', resolved[272406]['sources'][0]['exchange'])
 
+    def test_bis_score_order_all_specs_and_stages(self):
+        data = self.h.ensure_ready()
+        for cid, specs in data['gearBis'].items():
+            for spec, stages in specs.items():
+                drops = data['dungeonLoot']['gear'][cid][spec]
+                for stage, groups in stages.items():
+                    for slot, rows in groups.items():
+                        with self.subTest(cls=cid, spec=spec, stage=stage, slot=slot):
+                            scores = [r[2] for r in rows]
+                            self.assertEqual(scores, sorted(scores, reverse=True))
+                            self.assertEqual(len(rows), len({r[0] for r in rows}))
+                            self.assertLessEqual(len(rows), 10)
+                            for rank, row in enumerate(rows, 1):
+                                if str(row[0]) in drops:
+                                    # One-handed weapons can also rank in the other hand.
+                                    self.assertLessEqual(drops[str(row[0])][1][stage], rank)
+        bis = self.h.gear_bis('WARRIOR', 'Arms', 'p1')
+        self.assertEqual(bis['defaultLoadout']['main']['itemId'], bis['slots']['main'][0]['id'])
+        self.assertNotIn('off', bis['defaultLoadout'])
+        self.assertTrue(any(i['procScore'] > 0 for i in bis['slots']['trinket1']))
+        self.assertTrue(any(i['hitLoss'] > 0 for group in bis['slots'].values() for i in group))
+        self.assertTrue(any(i['setScore'] > 0 for group in bis['slots'].values() for i in group))
+        for name in ('TEST Ragnaros Hammer', 'Nax PH Crit Plate Shoulders', 'Sword [PH]', 'Deprecated Staff'):
+            self.assertTrue(halls._PLACEHOLDER.search(name))
+
+    def test_score_set_threshold_and_hit_overflow(self):
+        data = dict(sets={7: {'WARRIOR': {'arms': {2: {'HIT_PCT': 2},
+                                                    3: {'HIT_PCT': 2, 'ATTACK_POWER': 12}}}}},
+                    effects={1: {'WARRIOR': {'arms': {'s': {'ATTACK_POWER': 10},
+                                                     'o': {'ATTACK_POWER': 4}}}}})
+        arms, fury = halls.SPEC_DEFS['WARRIOR'][:2]
+        cls, weights = halls.CLASS_BY_ID['WARRIOR'], {'ap': 0.5, 'hit': 10}
+        scoring = halls._BisScoring(cls, arms, weights, data, set())
+        item = dict(id=1, inv_type=13, ilvl=60, set_id=7)
+        candidate = scoring.candidate(item, 'main', '属性评分', 30, 0)
+        self.assertEqual(scoring.candidate(item, 'off', '', 30, 0).proc, 2)
+        self.assertEqual(scoring.score(candidate, scoring.context([])), (35, 0, 0))
+        first = candidate._replace(iid=2, hit=7)
+        # Only one point of the two-piece bonus fits below 8%.
+        self.assertEqual(scoring.score(candidate, scoring.context([first])), (45, 20, 10))
+        # The three-piece tier includes the previous bonus. Count just the increase.
+        other = candidate._replace(iid=3)
+        self.assertEqual(scoring.score(candidate, scoring.context([first, other])), (41, 6, 0))
+        dual = halls._BisScoring(cls, fury, weights, data, set())
+        self.assertEqual(dual.score(candidate._replace(hit=2), dual.context([first]))[2], 5)
+        self.assertEqual(halls._hit_caps(halls.CLASS_BY_ID['MAGE'], halls.SPEC_DEFS['MAGE'][2],
+                                         {'shit': 10}, {'talentHit': {'mage:frost': {'spell': 6}}}), (11,))
+
+    def test_score_bis_tags_do_not_override_points(self):
+        scoring = halls._BisScoring(halls.CLASS_BY_ID['WARRIOR'], halls.SPEC_DEFS['WARRIOR'][0], {}, {}, set())
+        curated = halls._Candidate(1, 60, 1, 'BiS精选', 10, 0, 0, 0)
+        high = curated._replace(iid=12, tag='属性评分', points=100)
+        rows = scoring.rank({'head': [curated._replace(iid=i) for i in range(1, 12)] +
+                             [high, high._replace(iid=13, ilvl=61)]}, 'p1')['head']
+        self.assertEqual([it.iid for _, it, *_ in rows[:3]], [13, 12, 1])
+        self.assertEqual(halls._passive_stats([['装备', '使你的爆击几率提高1.0%。'],
+                                               ['使用', '使你的爆击几率提高5%，持续20秒。']]), {'crit': 1})
+
+    def test_enchant_cost_matches_recipe_even_when_scroll_is_cheaper(self):
+        term = server.Terminal(refresh=False)
+        args = dict(cls='PRIEST', spec='Holy', stage='p1', key='test', ts='1', subcraft='none')
+        book = {i: dict(levels=[[100, 20, 1, 2000]], low=100, units=20) for i in (12803, 14344, 16203, 16204)}
+        book[273575] = dict(levels=[[1, 1, 1, 1]], low=1, units=1)
+        with patch.object(term, 'book', return_value=book):
+            bis = term.route('/api/gear/bis', args)
+            heal, spirit = bis['enchants']['wrist'][:2]
+            self.assertEqual((heal['recipeSpellId'], heal['itemId']), (23802, 273575))
+            self.assertEqual(heal['craftCost'], 3200)
+            recipe = term.route('/api/db/detail', dict(args, type='spell', id='23802'))
+            self.assertEqual(heal['craftCost'], recipe['craftEcon']['unitCost'])
+            self.assertIsNone(spirit['craftCost'])
+            book[16204].update(levels=[[100, 19, 1, 1900]], units=19)
+            self.assertIsNone(term.route('/api/gear/bis', args)['enchants']['wrist'][0]['craftCost'])
+
+    def test_enchant_sources_without_snapshot(self):
+        bis = self.h.gear_bis('PRIEST', 'Holy', 'pre')
+        self.assertFalse(bis['hasMarket'])
+        rows = {e['spellId']: e for group in bis['enchants'].values() for e in group}
+        self.assertIsNone(rows[23802]['craftCost'])
+        self.assertEqual(rows[1254770]['recipeSpellId'], 1254966)
+        self.assertEqual(rows[22844]['questId'], 7484)
+        self.assertIsNone(rows[22844]['questCash'])
+        self.assertNotIn('craftCost', rows[22844])
+        self.assertTrue(all(e['vendorPrice'] and 'craftCost' not in e for e in bis['enchants']['shoulder']))
+
+    def test_enchant_with_reagents_but_no_profession_entry(self):
+        book = {i: dict(levels=[[100, 10, 1, 1000]], low=100, units=10) for i in (20725, 16204, 16203, 7082)}
+        bis = self.h.gear_bis('HUNTER', 'Marksmanship', book=book)
+        agi = next(e for e in bis['enchants']['wrist'] if e['spellId'] == 1217203)
+        detail = self.h._enc.detail('spell', str(agi['recipeSpellId']), book=book)
+        self.assertEqual(agi['craftCost'], 1600)
+        self.assertEqual(agi['craftCost'], detail['craftEcon']['unitCost'])
+
     def test_gigp1_roundtrip_and_validation(self):
         loadout = {
             'head': {'itemId': 12640, 'enchantId': 2583},
