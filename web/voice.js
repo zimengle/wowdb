@@ -14,7 +14,7 @@
     el('MacKeys').hidden = el('Test').hidden = !mac;
     el('WinKeys').hidden = el('LoginRow').hidden = mac;
     el('Component').textContent = mac ? '微信输入法' : '桌面程序';
-    el('Addon').textContent = s.addon ? '已安装' : s.upgrade ? '可更新至 3.6.2' : '缺失或版本不同';
+    el('Addon').textContent = s.addon ? '已安装' : s.upgrade ? '可更新至 3.7.0' : '缺失或版本不同';
     el('Addon').classList.toggle('voice-ok', s.addon);
     action.hidden = mac && s.addon;
     if (mac) {
@@ -37,7 +37,7 @@
         : s.upgrade ? '将备份原版插件并更新。完成后请在游戏内输入 /reload。'
         : !s.addon ? '首次安装后请重启魔兽，在角色选择界面启用 WeTypeChat。'
         : !matched ? '微信输入法「语音输入」的「按住说话」支持左 Option + S 或左 Command + S。请核对当前设置。'
-        : '在游戏里输入 /wxv test，先按住' + key + ' 半秒，再按住 S 试说。本次仅本机显示。公共频道及副本外的说话、大喊受限。';
+        : '在游戏里输入 /wxv test，先按住' + key + ' 半秒，再按住 S 试说。本次仅本机显示。公共频道及野外的说话、大喊会在松键后短暂使用原生聊天框，仍受游戏权限和频率限制。';
       return;
     }
     const ready = s.running && !s.paused;

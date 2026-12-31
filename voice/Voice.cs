@@ -88,8 +88,13 @@ class Voice : ApplicationContext {
  static Input K(ushort vk,ushort scan,uint flag){return new Input{kind=1,vk=vk,scan=scan,flags=flag};}
  static Input[] ReleaseSignal(){ return new[]{K(0xA3,0x1D,1),K(0xA3,0x1D,3)}; }
  static Input[] PasteKeys(){
-   // Left Ctrl+V only. No Enter, movement, action or macro keys.
+   // This path only supplies text to the add-on's empty receiver.
    return new Input[]{K(0xA2,0x1d,0),K(0x56,0x2f,0),K(0x56,0x2f,2),K(0xA2,0x1d,2)};
+ }
+ static Input[] SubmitKeys(){return new[]{K(13,0x1c,0),K(13,0x1c,2)};}
+ static bool NativeReady(long first,long now,long releasedAt,bool sameGame,bool blocked){
+   return first>=releasedAt && releasedAt>=0 && now-first>=20 && now-first<390 &&
+          now-releasedAt<1770 && sameGame && !blocked;
  }
  static bool SafeText(string t){
   return !String.IsNullOrWhiteSpace(t) && Encoding.UTF8.GetByteCount(t)<=254 &&
@@ -126,7 +131,8 @@ class Voice : ApplicationContext {
  FileSystemWatcher watcher;
  IntPtr game,lens;
  int gamePid;
- bool paused,seen,previousAlt,sawReceiver;long waitUp=-1;
+ volatile bool paused;
+ bool seen,previousAlt,sawReceiver;long waitUp=-1;
  long nextScan,refresh,down=-1,armed=-1,released=-1,lastSignal=-5000;
  uint seq;
  static void Log(string s){
@@ -138,6 +144,7 @@ class Voice : ApplicationContext {
  }
  void Status(string s){tray.Text="魔兽语音 · "+s; Log(s);}
  void Reset(){
+  nativeFirst=-1;
   armed=released=down=waitUp=-1;seen=false;sawReceiver=false;pasted=false;lens=IntPtr.Zero;
  }
  static bool Match(bool validGame,bool alt,long sinceAlt,bool freshVoice){
@@ -147,6 +154,12 @@ class Voice : ApplicationContext {
   return sameGame&&weTypeSession&&releasedAlt&&elapsed>=260&&elapsed<=100000&&cooldown>=800;
  }
  static void StateTests(){
+  SoundTests();
+  if(!NativeReady(400,500,100,true,false)||NativeReady(-1,500,100,true,false)||
+     NativeReady(400,500,100,false,false)||NativeReady(400,500,100,true,true)||
+     NativeReady(250,650,100,true,false)||NativeReady(0,400,200,true,false)||
+     NativeReady(400,401,100,true,false)||SubmitKeys().Length!=2||SubmitKeys().Any(k=>k.vk!=13))
+       throw new Exception("native chat gates");
   if(!Match(true,true,250,true)||Match(true,false,250,true)||Match(false,true,250,true)||Match(true,true,250,false)||
      Match(true,true,3100,true)||!Signal(true,true,true,3300,2300)||Signal(false,true,true,3100,2300)||
      Signal(true,false,true,3300,2300)||Signal(true,true,false,5000,2800)||Signal(true,true,true,2500,100))
@@ -176,8 +189,185 @@ class Voice : ApplicationContext {
  void VoiceCreated(object sender,FileSystemEventArgs ev){
   if(!ev.Name.EndsWith(".opus",StringComparison.OrdinalIgnoreCase))return;
   createdWindow=GetForegroundWindow();
-  Interlocked.Exchange(ref created,Now);
+  long now=Now;
+  Interlocked.Exchange(ref created,now);
+  if(!paused&&Down(18)&&now-Interlocked.Read(ref voiceStart)>850){
+    Interlocked.Exchange(ref voiceStart,now);
+    audioWake.Set();
+  }
  }
+ // WeType mutes individual rendering sessions. Keep the device, mixer
+ // levels, microphone, and unrelated applications entirely untouched.
+ [ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class EndpointEnumerator {}
+ [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface IEndpoints { void EnumAudioEndpoints(int flow,uint mask,out IDevices devices); }
+ [ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface IDevices { void GetCount(out uint n); void Item(uint index,out IEndpoint endpoint); }
+ [ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface IEndpoint {
+   void Activate(ref Guid iid,uint ctx,IntPtr args,[MarshalAs(UnmanagedType.IUnknown)]out object manager);
+ }
+ [ComImport,Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface IManager {
+   void GetAudioSessionControl();void GetSimpleAudioVolume();
+   void GetSessionEnumerator(out ISessions list);
+ }
+ [ComImport,Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface ISessions {
+   void GetCount(out int n);
+   void GetSession(int index,[MarshalAs(UnmanagedType.IUnknown)]out object session);
+ }
+ [ComImport,Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface ISession {
+   void GetState(out int state);
+   void GetDisplayName();void SetDisplayName();void GetIconPath();void SetIconPath();
+   void GetGroupingParam();void SetGroupingParam();void RegisterAudioSessionNotification();
+   void UnregisterAudioSessionNotification();void GetSessionIdentifier();
+   void GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)]out string id);
+   void GetProcessId(out uint pid);
+ }
+ [ComImport,Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface ISimpleVolume {
+   void SetMasterVolume();void GetMasterVolume(out float volume);
+   void SetMute([MarshalAs(UnmanagedType.Bool)]bool mute,ref Guid context);
+   void GetMute([MarshalAs(UnmanagedType.Bool)]out bool mute);
+ }
+ static string AudioTarget(string file){
+   if(String.Equals(file,GamePath,StringComparison.OrdinalIgnoreCase))return "魔兽";
+   if(String.IsNullOrEmpty(file))return null;
+   string name=Path.GetFileNameWithoutExtension(file);
+   if(file.IndexOf(@"\duowan\yy\",StringComparison.OrdinalIgnoreCase)>=0||
+      name.Equals("YY",StringComparison.OrdinalIgnoreCase)||
+      name.Equals("YYAudioGo",StringComparison.OrdinalIgnoreCase)||
+      name.Equals("YYAudioGo_x64",StringComparison.OrdinalIgnoreCase))return "YY";
+   return null;
+ }
+ static void ReleaseCom(object o){if(o!=null)Marshal.ReleaseComObject(o);}
+ class SoundSession {
+   public string app;
+   public ISimpleVolume volume;
+   public long audible=-100000, mutedAt=-100000, restored=-100000;
+   public float previous;
+   public bool muted;
+   public bool Observe(long now,long start,bool isMuted,float level){
+     if(!isMuted){
+       muted=false;previous=level;audible=level>0?now:-100000;return false;
+     }
+     if(!muted){muted=true;mutedAt=now;}
+     // A mute can precede the .opus creation event by a few milliseconds.
+     // Require a recent transition on this very session at unchanged volume.
+     if(start<0||start<=restored+850||now<start||now-start>650||
+        mutedAt<start-115||mutedAt>start+650||mutedAt-audible>310||
+        previous<=0||Math.Abs(previous-level)>.0001f)return false;
+     restored=start;return true;
+   }
+ }
+ static void SoundTests(){
+   var s=new SoundSession();
+   if(s.Observe(0,-1,false,1)||!s.Observe(150,125,true,1)||s.Observe(210,125,true,1))
+     throw new Exception("one restore per utterance");
+   var y=new SoundSession();
+   if(y.Observe(120,100,true,.6f)||y.Observe(1000,-1,false,.6f)||
+      y.Observe(1100,-1,true,.6f)||y.Observe(1500,1490,true,.6f))
+     throw new Exception("preserve muted playback");
+   var a=new SoundSession();
+   a.Observe(200,-1,false,.42f);
+   if(a.Observe(300,250,true,.3f)||a.Observe(1200,250,true,.42f)||
+      AudioTarget(@"C:\program files (x86)\duowan\yy\9\YYAudioGo_x64.exe")!="YY"||
+      AudioTarget(@"C:\other\browser.exe")!=null)throw new Exception("audio scope");
+   var b=new SoundSession();
+   b.Observe(10,-1,false,.4f);b.Observe(130,-1,true,.4f);
+   if(!b.Observe(180,175,true,.4f))throw new Exception("early mute");
+ }
+ static void ScanSessions(IEndpoints en,Dictionary<string,SoundSession> sessions){
+   var live=new HashSet<string>();
+   IDevices devices=null;
+   try{
+     en.EnumAudioEndpoints(0,1,out devices);
+     uint count;devices.GetCount(out count);
+     for(uint i=0;i<count;i++){
+       IEndpoint device=null;object manager=null;ISessions list=null;
+       try{
+         devices.Item(i,out device);
+         var iid=typeof(IManager).GUID;
+         device.Activate(ref iid,23,IntPtr.Zero,out manager);
+         ((IManager)manager).GetSessionEnumerator(out list);
+         int n;list.GetCount(out n);
+         for(int j=0;j<n;j++){
+           object raw=null;
+           try{
+             list.GetSession(j,out raw);
+             var control=(ISession)raw;
+             uint pid;control.GetProcessId(out pid);if(pid==0)continue;
+             int state;control.GetState(out state);if(state==2)continue;
+             string id;control.GetSessionInstanceIdentifier(out id);
+             if(sessions.ContainsKey(id)){live.Add(id);continue;}
+             string app;
+             using(var p=Process.GetProcessById((int)pid)){
+               app=AudioTarget(p.MainModule.FileName);
+             }
+             if(app==null)continue;
+             sessions[id]=new SoundSession{app=app,volume=(ISimpleVolume)raw};
+             live.Add(id);
+             raw=null; // ownership passes to the audio thread's session map
+           }catch(Exception){/* session closed or inaccessible */}
+           finally{ReleaseCom(raw);}
+         }
+       }catch(COMException){/* device removed */}
+       finally{ReleaseCom(list);ReleaseCom(manager);ReleaseCom(device);}
+     }
+   }finally{ReleaseCom(devices);}
+   foreach(var id in new List<string>(sessions.Keys)){
+     if(live.Contains(id))continue;
+     ReleaseCom(sessions[id].volume);sessions.Remove(id);
+   }
+ }
+ readonly AutoResetEvent audioWake=new AutoResetEvent(false);
+ long voiceStart=-100000;
+ volatile bool quitting;
+ void PlaybackLoop(){
+   IEndpoints en=null;
+   var sessions=new Dictionary<string,SoundSession>();
+   long scan=0,manualUntil=0,fault=0;
+   Guid context=new Guid("cc819127-c277-4c2b-b6cc-b09afc554bad");
+   try{
+     while(!quitting){
+       try{
+         if(paused){
+           foreach(var s in sessions.Values)ReleaseCom(s.volume);
+           sessions.Clear();scan=0;audioWake.WaitOne(300);continue;
+         }
+         long now=Now,start=Interlocked.Read(ref voiceStart);
+         bool onset=start>=0&&now-start>=0&&now-start<=650&&Down(18);
+         if(now>=scan&&!onset){
+           if(en==null)en=(IEndpoints)new EndpointEnumerator();
+           ScanSessions(en,sessions);scan=now+1500;
+         }
+         if(Down(0xad)||Down(0xae)||Down(0xaf))manualUntil=now+1200;
+         foreach(var s in sessions.Values){
+           try{
+             bool mute;float level;
+             s.volume.GetMute(out mute);s.volume.GetMasterVolume(out level);
+             if(!s.Observe(Now,onset&&now>=manualUntil?start:-1,mute,level))continue;
+             if(paused||quitting||!Down(18)||Now-start>650||start!=Interlocked.Read(ref voiceStart))continue;
+             s.volume.SetMute(false,ref context);
+             s.volume.GetMute(out mute);
+             Log(s.app+(mute?"播放会话仍静音":"已恢复听写前的播放状态"));
+           }catch(COMException){scan=0;}
+         }
+         audioWake.WaitOne(onset?14:125);
+       }catch(Exception ex){
+         if(Now>=fault){Log("播放会话检查 "+ex.GetType().Name);fault=Now+30000;}
+         audioWake.WaitOne(1200);
+       }
+     }
+   }finally{
+     foreach(var s in sessions.Values)ReleaseCom(s.volume);
+     ReleaseCom(en);
+   }
+ }
+
+ long nativeFirst=-1;
  void Tick(){
   if(paused)return;
   long now=Now;
@@ -233,10 +423,26 @@ class Voice : ApplicationContext {
     return;
   }
   if(now-released>1790){Status(sawReceiver?"接收窗口已结束":"未获取游戏回执，结果未知");Reset();return;}
-  if(!Active()||HasControls())return;
+  if(!Active()||HasControls()){nativeFirst=-1;return;}
   if(now<nextScan)return;
   nextScan=now+55;
   int response=Marker();
+  // Only a fresh ordered pair emitted by the same editor may request Enter.
+  // Other markers, lost focus and all modifiers invalidate the first phase.
+  if(response==5){
+    if(nativeFirst<0)nativeFirst=now;
+    nextScan=now+20;
+    return;
+  }
+  if(response==6){
+    if(NativeReady(nativeFirst,now,released,Active(),HasControls()) && IsGame(gamePid) &&
+       Marker()==6 && NativeReady(nativeFirst,Now,released,Active(),HasControls())){
+      Reset();
+      Status(SendInput(2,SubmitKeys(),40)==2?"已向原生聊天框提交回车":"原生聊天框提交失败");
+    }else if(nativeFirst<0||now-nativeFirst>=390)Reset();
+    return;
+  }
+  nativeFirst=-1;
   if(response>=2){Status(response==2?"游戏已提交文字":response==3?"目标频道限制自动发送":"接收端未收到微信文字");Reset();return;}
   if(now-released<1050&&response==1){if(!sawReceiver){Log("游戏端已接入");sawReceiver=true;}
     nextScan=now+100;
@@ -265,12 +471,14 @@ class Voice : ApplicationContext {
    try{
     using(var img=new Bitmap(5,5)){
      using(var g=Graphics.FromImage(img))g.CopyFromScreen(mid.X-2,mid.Y-2,0,0,img.Size);
-     int[] hits=new int[5];for(int x=0;x<5;x++)for(int y=0;y<5;y++){
+     int[] hits=new int[7];for(int x=0;x<5;x++)for(int y=0;y<5;y++){
         var c=img.GetPixel(x,y);
         if(Math.Abs(c.R-25)<10&&Math.Abs(c.G-226)<10&&Math.Abs(c.B-162)<10)if(++hits[1]>=9)return 1;
         if(Math.Abs(c.R-68)<9&&Math.Abs(c.G-158)<9&&Math.Abs(c.B-250)<9)if(++hits[2]>=9)return 2;
         if(Math.Abs(c.R-250)<9&&Math.Abs(c.G-141)<9&&Math.Abs(c.B-25)<9)if(++hits[3]>=9)return 3;
         if(Math.Abs(c.R-240)<9&&Math.Abs(c.G-51)<9&&Math.Abs(c.B-80)<9)if(++hits[4]>=9)return 4;
+        if(Math.Abs(c.R-191)<8&&Math.Abs(c.G-43)<8&&Math.Abs(c.B-227)<8)if(++hits[5]>=16)return 5;
+        if(Math.Abs(c.R-41)<8&&Math.Abs(c.G-205)<8&&Math.Abs(c.B-249)<8)if(++hits[6]>=16)return 6;
      }
     }
    }catch{}
@@ -305,6 +513,7 @@ class Voice : ApplicationContext {
  void SetPaused(bool value,ToolStripItem button){
    Reset();
    paused=value;
+   Interlocked.Exchange(ref voiceStart,-100000);audioWake.Set();
    previousAlt=Down(18);
    Interlocked.Exchange(ref created,-100000);
    button.Text=paused?"继续":"暂停";
@@ -344,6 +553,9 @@ class Voice : ApplicationContext {
    watcher.NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName;
    watcher.Created+=VoiceCreated;watcher.Renamed+=VoiceCreated;
    watcher.Error+=delegate{Log("微信语音会话检测异常");};
+   var worker=new Thread(PlaybackLoop){Name="WeType game playback",IsBackground=true};
+   worker.SetApartmentState(ApartmentState.MTA);
+   worker.Start();
    watcher.EnableRaisingEvents=true;
    timer.Interval=15;
    timer.Tick+=delegate{
@@ -353,9 +565,9 @@ class Voice : ApplicationContext {
        Tick();
      }catch(Exception e){Reset();Log(e.GetType().Name);}
    };
-   timer.Start();Status("v3.3 就绪 · 仅对无限服生效");
+   timer.Start();Status("v3.7.1 就绪 · 魔兽和 YY 播放保护");
  }
- protected override void ExitThreadCore(){timer.Stop();pauseFlag.Dispose();watcher.Dispose();tray.Visible=false;tray.Dispose();base.ExitThreadCore();}
+ protected override void ExitThreadCore(){quitting=true;audioWake.Set();timer.Stop();pauseFlag.Dispose();watcher.Dispose();tray.Visible=false;tray.Dispose();base.ExitThreadCore();}
  [STAThread]static void Main(string[] args){
    SetProcessDPIAware();
    if(args.Contains("--test")){Tests();foreach(var name in new[]{"wetype_renderer","wetype_server","wetype_service","wetype_update"})Console.WriteLine(name+" count "+Process.GetProcessesByName(name).Length);return;}
@@ -367,6 +579,15 @@ class Voice : ApplicationContext {
      if(!Path.IsPathRooted(GamePath)||!GamePath.EndsWith(@"\_forever_\Wow.exe",StringComparison.OrdinalIgnoreCase))
        throw new InvalidDataException();
    }catch(Exception e){Log("配置错误 "+e.GetType().Name);Environment.ExitCode=1;return;}
+   if(args.Contains("--check-playback")){
+     var sessions=new Dictionary<string,SoundSession>();
+     ScanSessions((IEndpoints)new EndpointEnumerator(),sessions);
+     foreach(var s in sessions.Values){
+       bool muted;float level;s.volume.GetMute(out muted);s.volume.GetMasterVolume(out level);
+       Console.WriteLine(s.app+" session: muted="+muted+" level="+level);
+     }
+     return;
+   }
    bool owner;
    using(var mutex=new Mutex(true,@"Local\WoWWeTypeForever3",out owner)){
      if(!owner)return;

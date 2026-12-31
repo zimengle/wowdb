@@ -23,6 +23,11 @@ V34 = {
 }
 PREVIOUS = {
     '3.4': V34,
+    '3.6.2': {
+        'Bindings.xml': V34['Bindings.xml'],
+        'WeTypeChat.lua': '413c5d9ab71a845432c3c75ef15478e4b4a629be3bc148135362b3725cfb83a7',
+        'WeTypeChat.toc': 'e9eae1134dd493dc35478f8ca583b757861b2c097f363864f71944d859c2b434',
+    },
     '3.6.1': {
         'Bindings.xml': V34['Bindings.xml'],
         'WeTypeChat.lua': 'dbd4ee58398fbae8b66b6ebd60c41b6c227be8bfb9fcec3c930ea8ede854a2a6',

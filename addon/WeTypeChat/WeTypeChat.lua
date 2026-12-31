@@ -11,6 +11,8 @@ local labels = {
     PARTY="小队", RAID="团队", GUILD="公会", OFFICER="官员",
     INSTANCE_CHAT="副本", WHISPER="密语", BN_WHISPER="战网密语",
     SAY="说话", YELL="大喊", CHANNEL="公共频道",
+    SMART_WHISPER="密语", EMOTE="表情", RAID_WARNING="团队警报",
+    COMMUNITIES_CHANNEL="社区频道", VOICE_TEXT="语音频道文字",
 }
 local function note(s)
     print("|cff75dbc6[语音快聊]|r "..s)
@@ -81,8 +83,7 @@ end
 do
 local pending
 local WINDOW = 1.15
-local labels = {PARTY="小队", RAID="团队", INSTANCE_CHAT="副本", GUILD="公会",
-    OFFICER="官员", WHISPER="密语", SAY="说话", YELL="大喊", CHANNEL="频道"}
+local native
 
 -- A deliberate click can confirm restricted public messages. No Enter binding.
 local card = CreateFrame("Button", nil, UIParent)
@@ -136,7 +137,7 @@ local function cancelPaste(reason)
     if report then note(reason) end
 end
 
-local function destination(bridge)
+local function destination(bridge, prepared)
     local box = ChatFrameUtil.ChooseBoxForSend()
     if not box or box:IsForbidden() or box.isGM or box.disableActivate then
         return nil, "游戏暂未提供可用的聊天频道"
@@ -146,27 +147,56 @@ local function destination(bridge)
     -- An inactive editor can retain a draft or an unapplied setText flag
     -- until it is shown again. The bridge uses a separate control and never
     -- reads that draft into its message or changes the native editor.
-    if (draft ~= "" or box.setText == 1) and not (bridge and box:IsVisible() == false) then
+    if prepared then
+        if draft ~= prepared or box.setText == 1 then return nil, "文字已变" end
+    elseif (draft ~= "" or box.setText == 1) and not (bridge and box:IsVisible() == false) then
         return nil, "聊天框有草稿，未改动原文"
     end
     local kind = box:GetChatType()
-    if secret(kind) or not labels[kind] then return nil, "当前聊天频道不可用" end
+    if secret(kind) then return nil, "游戏正在保护频道信息，未发送。" end
+    if (not kind or kind == "") and box.GetStickyType then kind = box:GetStickyType() end
+    if secret(kind) then return nil, "游戏正在保护聊天目标，未发送。" end
+    if type(kind) ~= "string" or kind == "" then return nil, "游戏还没有选中聊天频道。" end
+    if not labels[kind] then return nil, "游戏未提供可发送的目标（"..kind.."）。" end
     local peer, name
-    if kind == "WHISPER" then
+    if kind == "WHISPER" or kind == "BN_WHISPER" or kind == "SMART_WHISPER" then
         peer = box:GetTellTarget()
         if secret(peer) or type(peer) ~= "string" or peer == "" then return nil, "密语对象不可用" end
+        if kind == "SMART_WHISPER" then
+            local resolve = ChatFrameUtil.GetCharacterWhisperTargetIfTitleFriend
+            local character = resolve and resolve(peer)
+            if secret(character) then return nil, "密语对象受保护" end
+            if character then kind, peer = "WHISPER", character
+            elseif BNet_GetBNetIDAccount and BNet_GetBNetIDAccount(peer) then kind = "BN_WHISPER"
+            else kind = "WHISPER" end
+        end
+        if kind == "BN_WHISPER" then
+            name = BNet_GetBNetIDAccount and BNet_GetBNetIDAccount(peer)
+            if secret(name) or not name or name == 0 then return nil, "战网好友暂不可用，未发送。" end
+        end
     elseif kind == "CHANNEL" then
         peer = box:GetChannelTarget()
-        if secret(peer) or not peer or peer == 0 then return end
+        if secret(peer) or not peer or peer == 0 then return nil, "当前公共频道尚未加入。" end
         local id
         id, name = GetChannelName(peer)
-        if secret(name) or id ~= peer or not name or name == "" then return end
+        if secret(name) or secret(id) or id ~= peer or not name or name == "" then return nil, "公共频道已变化。" end
+    elseif kind == "COMMUNITIES_CHANNEL" or kind == "VOICE_TEXT" then
+        local info = ChatTypeInfo and ChatTypeInfo[kind]
+        name = info and info.channelName
+        peer = box.chatFrame
+        if secret(name) or not peer or (kind == "COMMUNITIES_CHANNEL" and not name) then
+            return nil, "游戏没有提供具体的频道目标。"
+        end
     end
     return box, kind, peer, name
 end
-local function valid(s)
-    local box, kind, peer, name = destination(s.bridge)
+local function valid(s, prepared)
+    local box, kind, peer, name = destination(s.bridge, prepared)
     return box == s.box and kind == s.kind and peer == s.peer and name == s.name
+end
+local function sendDirect(s, text)
+    if s.kind == "BN_WHISPER" then return C_BattleNet.SendWhisper(s.name, text) end
+    return C_ChatInfo.SendChatMessage(text, s.kind, s.box.languageID, s.peer)
 end
 local function canPost(kind)
     if kind == "PARTY" then return IsInGroup(LE_PARTY_CATEGORY_HOME) end
@@ -223,10 +253,52 @@ receiver:SetScript("OnKeyDown", function(_, key)
     end
 end)
 local function restrictedChannel(kind)
-    if kind == "CHANNEL" then return true end
+    if kind == "CHANNEL" or kind == "COMMUNITIES_CHANNEL" or kind == "VOICE_TEXT"
+        or kind == "EMOTE" or kind == "RAID_WARNING" then return true end
     if kind ~= "SAY" and kind ~= "YELL" then return false end
     local inside, location = IsInInstance()
     return not (inside and (location == "party" or location == "raid"))
+end
+-- Public chat uses the game's own editor. Only advertise the exact, unchanged
+-- transcript in the original foreground editor, and expire the request once.
+local function endNative()
+    if not native then return end
+    native = nil
+    ready:SetScript("OnUpdate",nil)
+    ready:Hide()
+end
+local function nativeTick()
+    local s = native
+    if not s then return end
+    local elapsed = GetTime()-s.opened
+    if elapsed > 0.55 or db.off or db.mode ~= "bridge" or CHAT_FOCUS_OVERRIDE or locked()
+        or GetCurrentKeyBoardFocus() ~= s.box or not focused(s.box) or not valid(s,s.text)
+        or s.box:IsInIMECompositionMode() or not canPost(s.kind)
+        or IsKeyDown("ESCAPE") or IsAltKeyDown() or IsControlKeyDown() or IsShiftKeyDown() then
+        endNative()
+        return
+    end
+    if elapsed < 0.14 then dot:SetColorTexture(191/255,43/255,227/255,1)
+    else dot:SetColorTexture(41/255,205/255,249/255,1) end
+end
+local function prepareNative(s,text)
+    local box = s.box
+    if box:GetText() ~= "" or box.setText == 1 or box:IsInIMECompositionMode() then
+        return report("聊天框已有内容，已保留草稿。")
+    end
+    ChatFrameUtil.ActivateChat(box)
+    if not focused(box) or not valid(s,"") then return report("频道或输入框已变，未填入语音。") end
+    box:SetText(text)
+    s.text, s.opened = text, GetTime()
+    native = s
+    ready:SetScript("OnUpdate",function()
+        if not pcall(nativeTick) then endNative() end
+    end)
+    ready:Show()
+    if not pcall(nativeTick) then endNative() end
+end
+function Paste.nativeLost(box)
+    if native and native.box == box then endNative() end
 end
 local function finish(s)
     local text = receiver:GetText()
@@ -253,10 +325,11 @@ local function finish(s)
         return report("频道、焦点或权限已变，未发送。")
     end
     if restrictedChannel(s.kind) then
+        if not mac then return prepareNative(s,text) end
         indicate(250,141,25)
         return report(s.label.."频道限制自动发送，未发出。")
     end
-    local ok, result = pcall(C_ChatInfo.SendChatMessage, text, s.kind, s.box.languageID, s.peer)
+    local ok, result = pcall(sendDirect, s, text)
     if not ok or result == false or (type(result) == "number" and result ~= 0) then
         return report("游戏未接受本次语音，未重试。")
     end
@@ -432,7 +505,7 @@ if mac then
             bindMac()
         elseif event == "PLAYER_LOGOUT" and db then
             -- Only local status strings, never the transcript or a player name.
-            db.macLast = {version="3.6.2", status=lastTrigger}
+            db.macLast = {version="3.7.0", status=lastTrigger}
         elseif event == "PLAYER_REGEN_ENABLED" and pendingBinding then bindMac()
         elseif event == "PLAYER_LEAVING_WORLD" then
             Paste.macReset()
@@ -476,7 +549,7 @@ if mac then
             lastTrigger = "等待左 Option+S 或左 Command+S 试说"
             return note("请在 30 秒内先按住左 Option 或左 Command 半秒，再按住 S 试说中文。仅本机显示，不发送。")
         end
-        note("Mac 3.6.2 · 左 Option+S / 左 Command+S · "..(db.off and "已停用" or db.macCompat and ("兼容模式 "..(names[db.macModifier] or "")) or "松开自动发送").." · "..lastTrigger)
+        note("Mac 3.7.0 · 左 Option+S / 左 Command+S · "..(db.off and "已停用" or db.macCompat and ("兼容模式 "..(names[db.macModifier] or "")) or "松开自动发送").." · "..lastTrigger)
         note("/wxv test 试说 · /wxv compat 微信拦截 S 时使用 · /wxv normal 仅组合键 · /wxv off 关闭 · /wxv on 开启")
     end
     return
@@ -555,7 +628,7 @@ end
 function Paste.release()
     if pending and not pending.bridge and not pending.text then dismiss("已松开右 Ctrl") end
 end
-function Paste.clear() if pending then dismiss() end end
+function Paste.clear() endNative() if pending then dismiss() end end
 card:RegisterForClicks("LeftButtonUp","RightButtonUp")
 card:SetScript("OnClick", function(_, button)
     local s = pending
@@ -567,7 +640,10 @@ card:SetScript("OnClick", function(_, button)
         or not valid(s) or not canPost(s.kind) then
         return note("频道、焦点或聊天权限已变，未发送。")
     end
-    local ok, result = pcall(C_ChatInfo.SendChatMessage, s.text, s.kind, s.box.languageID, s.peer)
+    if restrictedChannel(s.kind) and s.kind ~= "CHANNEL" and s.kind ~= "SAY" and s.kind ~= "YELL" then
+        return note("请使用游戏原生聊天框发送。")
+    end
+    local ok, result = pcall(sendDirect, s, s.text)
     if not ok or result == false or (type(result) == "number" and result ~= 0) then
         return note("游戏拒绝发送，未重试。")
     end
@@ -798,6 +874,7 @@ local function bind()
 end
 
 local function lost(_, box)
+    Paste.nativeLost(box)
     if current and current.box == box then stop() end
 end
 driver:RegisterEvent("PLAYER_LOGIN")
@@ -814,7 +891,7 @@ driver:SetScript("OnEvent", function(_, event, key, down)
         EventRegistry:RegisterCallback("ChatFrame.OnEditBoxHide", lost, driver)
         EventRegistry:RegisterCallback("ChatFrame.OnEditBoxPreSendText", lost, driver)
         bind()
-        if db.mode == "bridge" and not db.off then note("桌面语音 v3.6.2 已加载 · 按住 Alt+S 说话") end
+        if db.mode == "bridge" and not db.off then note("桌面语音 v3.7.0 已加载 · 按住 Alt+S 说话") end
     elseif event == "PLAYER_REGEN_ENABLED" and pendingBinding then
         bind()
     elseif event == "PLAYER_REGEN_DISABLED" and db and db.mode == "combat" then
@@ -888,7 +965,7 @@ SlashCmdList.WETYPECHAT = function(arg)
             or db.double and "先轻点 Alt，紧接着按住 Alt+S" or "按住 Alt+S"
         note("下一次只预览。"..how.." 说话，松开两键后按 Esc 清空。")
     elseif db.mode == "bridge" then
-        note("v3.6.2 · 桌面语音"..(db.off and "已关闭" or "已启用").." · "..lastTrigger)
+        note("v3.7.0 · 桌面语音"..(db.off and "已关闭" or "已启用").." · "..lastTrigger)
         note("/wxv off 关闭  ·  /wxv on 开启  ·  /wxv paste 恢复手动粘贴")
     elseif (cmd == "left" or cmd == "right" or cmd == "normal" or cmd == "double") and db.mode == "paste" then
         note("这些按键仅用于开框听写。如需恢复，先输入 /wxv classic。")

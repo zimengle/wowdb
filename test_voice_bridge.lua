@@ -96,6 +96,68 @@ focus = nil
 hold() release() pulse() commit()
 print("WeTypeChat bridge tests passed")
 
+-- No real keyboard events. Check both phases of the native submission
+-- request and invalidate it on an edit, abandoned draft, or channel change.
+do
+    local before, kind, target, number = submitted, "CHANNEL", "好友", 4
+    local active, color
+    local prior = frame.SetColorTexture
+    function frame:SetColorTexture(r,g,b) color = math.floor(255*r+.5) end
+    function box:GetChatType() return kind end
+    function box:GetTellTarget() return target end
+    function box:GetChannelTarget() return number end
+    box.IsInIMECompositionMode, box.HasFocus, box.SetText =
+        frame.IsInIMECompositionMode, frame.HasFocus, frame.SetText
+    function GetChannelName(id) return id, "世界" end
+    function IsShiftKeyDown() return false end
+    function ChatFrameUtil.ActivateChat(e)
+        active, focus, e.visible = e, e, true
+    end
+    function ChatFrameUtil.GetActiveWindow() return active end
+    local function reset()
+        box.visible, box.text, focus, active, color = false, "", nil, nil, nil
+        tick(80)
+    end
+    local function dictate()
+        hold() assert(not focus) release() pulse()
+        assert(focus == receiver)
+        receiver:SetText("收到")
+        receiver:OnTextChanged(true)
+        tick(12)
+    end
+    for _,channel in ipairs({"CHANNEL","SAY","YELL","EMOTE","RAID_WARNING"}) do
+        kind = channel
+        reset() dictate()
+        assert(focus == box and box.text == "收到" and color == 191)
+        tick(16) assert(color == 41)
+        assert(submitted == before)
+    end
+    kind = "CHANNEL"
+    reset() dictate() number = 5 tick(20) assert(color ~= 41)
+    reset() dictate() focus = nil tick(20) assert(color ~= 41)
+    reset() dictate() box.text = "编辑中" tick(20) assert(color ~= 41)
+    reset() box.text = "草稿" dictate() assert(not focus and box.text == "草稿")
+    reset() SlashCmdList.WETYPECHAT("test") dictate()
+    assert(not focus and submitted == before)
+    function BNet_GetBNetIDAccount(name) return name == "好友" and 123 or 456 end
+    local bnet = 0
+    C_BattleNet = {SendWhisper=function(id, text)
+        assert(id == 123 and text == "收到")
+        bnet = bnet+1
+    end}
+    kind = "BN_WHISPER"
+    reset() dictate() assert(not focus and bnet == 1)
+    kind = "SMART_WHISPER"
+    reset() dictate() assert(not focus and bnet == 2)
+    reset() hold() release() pulse() target = "其他人"
+    receiver:SetText("收到") receiver:OnTextChanged(true) tick(40)
+    assert(not focus and bnet == 2 and submitted == before)
+    kind = "GUILD"
+    reset()
+    frame.SetColorTexture = prior
+    print("Native channels and Battle.net tests passed")
+end
+
 -- Mac uses WeType's live updates. No visible popup, manual Enter or Windows pulse.
 frames, receiver, driver, focus = {}, nil, nil, nil
 local binding, occupied, n, sHeld = nil, "", submitted, false
