@@ -636,11 +636,21 @@ class Terminal:
                 sub_mode = str(params.get('subcraft', engine.DEFAULTS['subcraft']))
                 if sub_mode not in engine.SUBCRAFT_MODES:
                     sub_mode = engine.DEFAULTS['subcraft']
-                return enc.detail(
+                detail = enc.detail(
                     params['type'], params['id'], book=book, cat=self.level_catalog(), faction=fac,
                     vendors=self.vendors, by_out=self._subcrafts_by_out, fee=fee_val, subcraft=sub_mode,
                     dungeon_matches=matches,
                 )
+                if params['type'] == 'item':
+                    item = detail['item']
+                    if item['classId'] in (2, 4) and item['invType']:
+                        try:
+                            detail['bisRanks'] = self.halls().item_ranks(item['id'])
+                        except (OSError, ValueError, sqlite3.Error):
+                            # Item details remain available even if the hall cache cannot be built.
+                            traceback.print_exc()
+                            detail['bisRanks'] = None
+                return detail
             raise ValueError('未知数据库接口')
         if path.startswith('/api/gear/3d/'):
             eng = self.wow3d_engine()

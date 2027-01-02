@@ -30,7 +30,7 @@ import market
 from paths import BASE, CLIENT, ROOT
 
 HALLS_CACHE = BASE / 'data' / 'wow_halls.json'
-HALLS_SCHEMA_VER = 9
+HALLS_SCHEMA_VER = 10
 ADDONS = CLIENT / 'Interface' / 'AddOns'
 GEAR_SCORE_DATA = ADDONS / 'DungeonsForeverGear' / 'Core' / 'Data' / 'Data_GearScore.lua'
 PVP_DIR = ADDONS / 'DungeonsForeverPvP' / 'Core'
@@ -1635,7 +1635,7 @@ def _build_talents_payload(sp_icons: dict[int, int]) -> dict:
 
 
 def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
-    """Build unified Gear Hall Top-10 index + Talent Hall trees & builds into JSON cache."""
+    """Cache Gear Hall rankings, Talent Hall trees and builds."""
     t0 = time.time()
     e = enc.Encyclopedia()
     e.ensure_ready()
@@ -1739,7 +1739,8 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
     tokens = {iid: rewards for iid, rewards in enc.loot_token_rewards().items() if iid in dungeon_drops}
     targets = dungeon_drops.union(i for rewards in tokens.values() for i in rewards)
     loot_ranks = {}
-    # Compute Top-10 rankings for ALL 9 classes x 28 specs x 6 stages x 15 pool slots
+    item_ranks = defaultdict(dict)
+    # Rank all 9 classes x 28 specs x 6 stages x 15 pool slots.
     gear_bis: dict[str, dict[str, dict[str, dict[str, list[list]]]]] = {}
     for cdef in CLASS_DEFS:
         cid = cdef['id']
@@ -1793,20 +1794,21 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
                         points, hit = _item_points(it, w, sg_item_st.get(it['id']), cdef, sdef, pk)
                         candidates.append(scoring.candidate(it, pk, tags.get(it['id'], '属性评分'), points, hit))
 
-                # One order for the full dungeon list and the hall's top ten.
+                # Keep the full order for item details and drops, including ranks beyond ten.
                 for pk, rows in scoring.rank(pools, stage).items():
                     top10 = []
                     for rank, (sc, item, bonus, lost) in enumerate(rows, 1):
                         iid, tag = item.iid, item.tag
                         if rank <= 10:
                             top10.append([iid, tag, sc, round(item.proc, 2), round(bonus, 2), round(lost, 2)])
-                        if iid not in targets or (iid in raid_item_ids and stage != 'p1'):
-                            continue
+                        # A one-handed weapon can appear in both hand slots.
                         ranks[iid][stage] = min(rank, ranks[iid].get(stage, rank))
-                        if rank <= 10:
+                        if rank <= 10 and iid in targets:
                             curated.setdefault(iid, '专精特效' if item.proc else tag)
                     stage_slots[pk] = top10
                 gear_bis[cid][sid][stage] = stage_slots
+            for iid, positions in ranks.items():
+                item_ranks[iid].setdefault(cid, {})[sid] = positions
 
     # Compact source hints from BisData + BisSrcFix
     gi_src_compact = {}
@@ -1827,6 +1829,7 @@ def build_halls_cache(out_path: Path = HALLS_CACHE) -> Path:
         builtAt=int(time.time()),
         buildSec=round(time.time() - t0, 2),
         gearBis=gear_bis,
+        itemRanks=item_ranks,
         pvpBis=pvp_bis,
         pvpSources=pvp_sources,
         dungeonLoot=_dungeon_gear_index(targets, tokens, items_by_pool, loot_ranks, sg_weights,
@@ -1901,6 +1904,10 @@ class Halls:
             slots=[dict(id=s, name=SLOT_LABELS[s]) for s in DISPLAY_SLOTS],
             gigpOrder=GIGP_SLOTS,
         )
+
+    def item_ranks(self, iid: int) -> dict:
+        """Return same-slot BiS positions by class, spec and PvE stage."""
+        return self.ensure_ready()['itemRanks'].get(str(iid), {})
 
     def dungeon_matches(self, cls: str, spec: str = '', top: str = '') -> dict | None:
         """Combine all selected specs, counting a shared item or token only once."""

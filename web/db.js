@@ -916,6 +916,20 @@ function renderDbDetail(res) {
   </div>${content}`;
 
   if (['quest', 'npc', 'object'].includes(t)) bindAtlas(res);
+  if (t === 'item') {
+    const buttons = $('dbBody').querySelectorAll('[data-bis-stage]');
+    buttons.forEach(btn => {
+      btn.onclick = () => {
+        buttons.forEach(b => {
+          b.classList.toggle('active', b === btn);
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
+        $('dbBody').querySelectorAll('[data-bis-panel]').forEach(panel => {
+          panel.hidden = panel.dataset.bisPanel !== btn.dataset.bisStage;
+        });
+      };
+    });
+  }
   if (t === 'npc') bindCreature(res.npc);
   if (t === 'spell') wireDbFilters();
   if (t === 'dungeon') {
@@ -956,6 +970,37 @@ function dbExchangeItems(title, entries) {
           <small>${esc(info.join(' · '))}</small>
         </div>${icon('go')}</button>`;
     }).join('')}</div></div>`;
+}
+
+function dbItemBis(d) {
+  const ranks = d.bisRanks;
+  if (ranks === undefined) return '';
+  const classes = dbOverview.dungeonClasses;
+  const stages = dbOverview.dungeonStages.filter(stage =>
+    classes.some(c => c.specs.some(s => ranks?.[c.id]?.[s.id]?.[stage.id])));
+  if (!stages.length) {
+    return `<div class="db-section"><h3>全职业 BiS 排名</h3>
+      <span class="muted">${ranks ? '该装备未进入任何阶段的同部位榜单。' : '暂时无法读取配装大厅排名。'}</span></div>`;
+  }
+  const row = (c, stage) => `<div class="db-bis-row">
+    <strong style="color:${c.color}">${esc(c.name)}</strong>
+    <div class="db-bis-specs">${c.specs.map(s => {
+      const rank = ranks[c.id]?.[s.id]?.[stage.id];
+      const tone = !rank ? 'bis-missing' : rank === 1 ? 'bis-first' : rank <= 10 ? 'bis-top' : '';
+      return `<span class="${tone}">${esc(s.name)}<b>${rank ? '#' + rank : '—'}</b></span>`;
+    }).join('')}</div>
+  </div>`;
+  return `<div class="db-section db-bis">
+    <h3>全职业 BiS 排名
+      <span class="gh-stages" role="group" aria-label="配装阶段">${stages.map((stage, i) =>
+        `<button class="gh-stg-btn ${i ? '' : 'active'}" data-bis-stage="${stage.id}" aria-pressed="${!i}">${esc(stage.name)}</button>`
+      ).join('')}</span>
+    </h3>
+    ${stages.map((stage, i) => `<div class="db-bis-list" data-bis-panel="${stage.id}" ${i ? 'hidden' : ''}>
+      ${classes.map(c => row(c, stage)).join('')}
+    </div>`).join('')}
+    <small>配装大厅同部位排名${d.item.invType === 13 ? '，主副手取较高名次' : ''} · <b class="bis-first">第 1 名</b> · <b class="bis-top">第 2–10 名</b> · — 未入榜</small>
+  </div>`;
 }
 
 function renderItemDetail(d) {
@@ -1101,6 +1146,7 @@ function renderItemDetail(d) {
       </div>${star(it.id)}</div>
       ${statBoxHtml}
       ${it.description ? `<div class="db-desc db-flavor">${esc(it.description)}</div>` : ''}
+      ${dbItemBis(d)}
       ${left.join('') || `<div class="db-section">${empty('暂未收录更多掉落或配方关联')}</div>`}
     </section>
     <aside class="box db-pane">

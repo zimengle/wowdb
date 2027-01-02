@@ -41,9 +41,13 @@ class HallsTest(unittest.TestCase):
                             self.assertEqual(len(rows), len({r[0] for r in rows}))
                             self.assertLessEqual(len(rows), 10)
                             for rank, row in enumerate(rows, 1):
+                                position = self.h.item_ranks(row[0])[cid][spec][stage]
+                                other = {'main': 'off', 'off': 'main'}.get(slot)
+                                other_rank = next((i for i, entry in enumerate(groups.get(other, ()), 1)
+                                                   if entry[0] == row[0]), rank)
+                                self.assertEqual(position, min(rank, other_rank))
                                 if str(row[0]) in drops:
-                                    # One-handed weapons can also rank in the other hand.
-                                    self.assertLessEqual(drops[str(row[0])][1][stage], rank)
+                                    self.assertEqual(drops[str(row[0])][1][stage], position)
         bis = self.h.gear_bis('WARRIOR', 'Arms', 'p1')
         self.assertEqual(bis['defaultLoadout']['main']['itemId'], bis['slots']['main'][0]['id'])
         self.assertNotIn('off', bis['defaultLoadout'])
@@ -52,6 +56,29 @@ class HallsTest(unittest.TestCase):
         self.assertTrue(any(i['setScore'] > 0 for group in bis['slots'].values() for i in group))
         for name in ('TEST Ragnaros Hammer', 'Nax PH Crit Plate Shoulders', 'Sword [PH]', 'Deprecated Staff'):
             self.assertTrue(halls._PLACEHOLDER.search(name))
+
+    def test_item_detail_full_bis_rankings(self):
+        term = server.Terminal(refresh=False)
+
+        def detail(iid):
+            return term.route('/api/db/detail', dict(type='item', id=str(iid)))
+
+        ranks = detail(12554)['bisRanks']
+        for spec in ('Discipline', 'Holy'):
+            self.assertEqual(ranks['PRIEST'][spec], {'p1': 8, 'pre': 3})
+        # Include eligible specs even when the dungeon's stat filter omits them.
+        self.assertGreater(ranks['PRIEST']['Shadow']['p1'], 10)
+        self.assertNotIn('WARRIOR', ranks)
+        self.assertEqual(set(detail(14154)['bisRanks']), {'PRIEST'})
+        self.assertEqual(detail(25)['bisRanks'], {})
+        self.assertNotIn('bisRanks', detail(6948))
+
+        # Vendor gear also has full rankings outside the hall's top ten.
+        trinket = detail(272439)['bisRanks']
+        self.assertEqual({c: set(specs) for c, specs in trinket.items()},
+                         {c: {s['id'] for s in specs} for c, specs in halls.SPEC_DEFS.items()})
+        self.assertGreater(trinket['WARRIOR']['Arms']['pre'], 10)
+        self.assertEqual(set(detail(5191)['bisRanks']['ROGUE']['Combat']), {'lv20', 'lv30'})
 
     def test_score_set_threshold_and_hit_overflow(self):
         data = dict(sets={7: {'WARRIOR': {'arms': {2: {'HIT_PCT': 2},
